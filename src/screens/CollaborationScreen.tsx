@@ -1,0 +1,1162 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Alert,
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from 'react-native'
+import { LocalizedText as Text, LocalizedTextInput as TextInput } from '../components/LocalizedText'
+import AdminAnnouncements from '../components/AdminAnnouncements'
+import NotificationBell from '../components/NotificationBell'
+import type { ScrollViewInstance } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { Ionicons } from '@expo/vector-icons'
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio'
+import { apiRequest, apiUpload } from '../lib/api'
+import { getRuntimeLocale } from '../i18n'
+import type {
+  DelegatedModule,
+  InvitationPortal,
+  WeddingChatMessage,
+  WeddingCollaborationSummary,
+  WeddingTask,
+} from '../lib/types'
+import { adminColors as colors, createThemedStyles } from '../theme'
+
+const moduleLabels: Record<DelegatedModule, string> = {
+  tasks: 'Tâches',
+  guest_rsvp: 'Invités, RSVP et boissons',
+  budget_suppliers: 'Budget et prestataires',
+  invitations_studio: 'Faire-part et Studio',
+  guest_checkin: 'Accueil & placement',
+}
+
+export function CoupleCollaborationScreen({
+  weddingId,
+  accessToken,
+}: {
+  weddingId: string
+  accessToken: string
+}) {
+  const [data, setData] = useState<WeddingCollaborationSummary | null>(null)
+  const [moduleDrafts, setModuleDrafts] = useState<Record<string, DelegatedModule[]>>({})
+  const dirtyDelegations = useRef(new Set<string>())
+  const clearedDelegations = useRef(new Set<string>())
+  const [inviteFullName, setInviteFullName] = useState('')
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [taskTitle, setTaskTitle] = useState('')
+  const [taskDescription, setTaskDescription] = useState('')
+  const [taskDueDate, setTaskDueDate] = useState('')
+  const [assignedGuestId, setAssignedGuestId] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true)
+    try {
+      const result = await apiRequest<WeddingCollaborationSummary>(
+        `/api/weddings/${weddingId}/collaboration`,
+        { token: accessToken },
+      )
+      for (const guest of result.guests) {
+        if (guest.delegatedModules.length > 0) clearedDelegations.current.delete(guest.id)
+      }
+      setData(result)
+      setModuleDrafts((drafts) => Object.fromEntries(
+        result.guests.map((guest) => {
+          const defaultModules: DelegatedModule[] = guest.invitationActive && guest.email
+            ? ['tasks']
+            : []
+          return [
+            guest.id,
+            dirtyDelegations.current.has(guest.id)
+              ? drafts[guest.id] ?? guest.delegatedModules
+              : guest.delegatedModules.length > 0
+                ? guest.delegatedModules
+                : clearedDelegations.current.has(guest.id)
+                  ? []
+                  : defaultModules,
+          ]
+        }),
+      ))
+      const taskGuests = result.guests.filter(
+        (guest) => guest.invitationActive && guest.delegatedModules.includes('tasks'),
+      )
+      setAssignedGuestId((current) => taskGuests.some((guest) => guest.id === current)
+        ? current
+        : taskGuests[0]?.id ?? '')
+      setError('')
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    } finally {
+      if (!silent) setLoading(false)
+    }
+  }, [accessToken, weddingId])
+
+  useEffect(() => {
+    void load()
+    const interval = setInterval(() => void load(true), 6_000)
+    return () => clearInterval(interval)
+  }, [load])
+
+  const inviteSpouse = async () => {
+    const fullName = inviteFullName.trim()
+    const email = inviteEmail.trim().toLowerCase()
+    if (!fullName) {
+      setError('Saisissez le nom de la personne à inviter.')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError('Saisissez une adresse e-mail valide pour la personne à inviter.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await apiRequest<{ message: string }>(
+        `/api/weddings/${weddingId}/member-invitations`,
+        { method: 'POST', token: accessToken, body: { email, fullName } },
+      )
+      setInviteFullName('')
+      setInviteEmail('')
+      setNotice(result.message)
+      await load(true)
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggleModule = (guestId: string, module: DelegatedModule) => {
+    dirtyDelegations.current.add(guestId)
+    setModuleDrafts((current) => {
+      const modules = current[guestId] ?? []
+      return {
+        ...current,
+        [guestId]: modules.includes(module)
+          ? modules.filter((value) => value !== module)
+          : [...modules, module],
+      }
+    })
+  }
+
+  const saveDelegation = async (guestId: string) => {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const modules = moduleDrafts[guestId] ?? []
+      await apiRequest(
+        `/api/weddings/${weddingId}/guests/${guestId}/delegation`,
+        {
+          method: 'PUT',
+          token: accessToken,
+          body: { modules, canEditSelectedModules: true },
+        },
+      )
+      dirtyDelegations.current.delete(guestId)
+      if (modules.length > 0) clearedDelegations.current.delete(guestId)
+      else clearedDelegations.current.add(guestId)
+      setNotice(modules.length
+        ? 'Les accès délégués ont été enregistrés.'
+        : 'Les accès délégués de cet invité ont été retirés.')
+      await load(true)
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const createTask = async () => {
+    if (!taskTitle.trim()) {
+      setError('Ajoutez un titre à la tâche.')
+      return
+    }
+    if (!assignedGuestId) {
+      setError('Choisissez un invité qui dispose du module Tâches.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await apiRequest<{ task: WeddingTask }>(`/api/weddings/${weddingId}/tasks`, {
+        method: 'POST',
+        token: accessToken,
+        body: {
+          title: taskTitle.trim(),
+          description: taskDescription.trim(),
+          dueAt: taskDueDate.trim() || null,
+          assignedGuestId,
+        },
+      })
+      setTaskTitle('')
+      setTaskDescription('')
+      setTaskDueDate('')
+      setNotice('La tâche a été attribuée.')
+      await load(true)
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggleTask = async (task: WeddingTask) => {
+    setSaving(true)
+    setError('')
+    try {
+      await apiRequest(`/api/weddings/${weddingId}/tasks/${task.id}`, {
+        method: 'PATCH',
+        token: accessToken,
+        body: { status: task.status === 'completed' ? 'pending' : 'completed' },
+      })
+      await load(true)
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const delegatedTaskGuests = data?.guests.filter(
+    (guest) => guest.delegatedModules.includes('tasks') && guest.invitationActive,
+  ) ?? []
+
+  return (
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View style={styles.hero}>
+        <Text style={styles.eyebrow}>ESPACE MARIÉS</Text>
+        <Text style={styles.title}>Co-organisation</Text>
+        <Text style={styles.description}>
+          Invitez un co-organisateur délégué, choisissez ses modules et suivez les tâches partagées.
+        </Text>
+      </View>
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Inviter un co-organisateur délégué</Text>
+        <Text style={styles.helper}>
+          La personne accède directement à son espace sans créer de compte. Les Tâches sont activées par défaut; vous pouvez lui attribuer d’autres modules ci-dessous. Le code doit être activé dans les 7 jours, puis conservé pour les prochaines connexions.
+        </Text>
+        <TextInput
+          autoCapitalize="words"
+          onChangeText={setInviteFullName}
+          placeholder="Nom complet"
+          placeholderTextColor={colors.outline}
+          style={styles.input}
+          value={inviteFullName}
+        />
+        <TextInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="email-address"
+          onChangeText={setInviteEmail}
+          placeholder="adresse@exemple.com"
+          placeholderTextColor={colors.outline}
+          style={styles.input}
+          value={inviteEmail}
+        />
+        <PrimaryButton disabled={saving} label="Envoyer le code d’accès" onPress={() => void inviteSpouse()} />
+        {data?.members.map((member) => (
+          <Text key={member.email} style={styles.helper}>Co-organisatrice : {member.email}</Text>
+        ))}
+        {data?.pendingInvitations.map((invite) => (
+          <Text key={invite.email} style={styles.helper}>
+            Invitation en attente pour {invite.email} · expire le {new Date(invite.expiresAt).toLocaleDateString(getRuntimeLocale())}
+          </Text>
+        ))}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Déléguer des modules</Text>
+        <Text style={styles.helper}>
+          Activez les modules avec les interrupteurs, puis enregistrez pour appliquer les accès. Tâches est présélectionné pour les nouveaux accès.
+        </Text>
+        {loading && !data ? <ActivityIndicator color={colors.primary} /> : null}
+        {data?.guests.map((guest) => (
+          <View key={guest.id} style={styles.guestGrant}>
+            <View style={styles.rowBetween}>
+              <View style={styles.flexOne}>
+                <Text style={styles.guestName}>{guest.fullName}</Text>
+                <Text style={styles.helper}>{guest.email ?? 'Adresse e-mail manquante'}</Text>
+              </View>
+              <Text style={[styles.guestStatus, !guest.invitationActive && styles.inactive]}>
+                {guest.invitationActive ? 'Actif' : 'Désactivé'}
+              </Text>
+            </View>
+            <View style={styles.moduleList}>
+              {data.modules.map((module) => {
+                const selected = (moduleDrafts[guest.id] ?? guest.delegatedModules).includes(module)
+                return (
+                  <Pressable
+                    key={module}
+                    accessibilityLabel={`Activer ou désactiver le module ${moduleLabels[module]} pour ${guest.fullName}`}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: selected }}
+                    disabled={!guest.invitationActive || saving}
+                    onPress={() => toggleModule(guest.id, module)}
+                    style={[styles.moduleOption, selected && styles.moduleOptionSelected]}
+                  >
+                    <Text style={styles.moduleText}>{moduleLabels[module]}</Text>
+                    <View style={[styles.moduleToggleTrack, selected && styles.moduleToggleTrackActive]}>
+                      <View style={[styles.moduleToggleThumb, selected && styles.moduleToggleThumbActive]} />
+                    </View>
+                  </Pressable>
+                )
+              })}
+            </View>
+            <PrimaryButton
+              disabled={saving || !guest.invitationActive}
+              label="Enregistrer les accès"
+              onPress={() => void saveDelegation(guest.id)}
+            />
+          </View>
+        ))}
+        {!loading && !data?.guests.length ? (
+          <Text style={styles.helper}>Ajoutez d’abord des invités avec une adresse e-mail dans le module Invités.</Text>
+        ) : null}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Attribuer une tâche</Text>
+        <TextInput
+          onChangeText={setTaskTitle}
+          placeholder="Ex. Confirmer le nombre de chaises"
+          placeholderTextColor={colors.outline}
+          style={styles.input}
+          value={taskTitle}
+        />
+        <TextInput
+          multiline
+          onChangeText={setTaskDescription}
+          placeholder="Détails utiles pour l’invité"
+          placeholderTextColor={colors.outline}
+          style={[styles.input, styles.multiline]}
+          textAlignVertical="top"
+          value={taskDescription}
+        />
+        <TextInput
+          onChangeText={setTaskDueDate}
+          placeholder="Date limite (AAAA-MM-JJ, facultative)"
+          placeholderTextColor={colors.outline}
+          style={styles.input}
+          value={taskDueDate}
+        />
+        <Text style={styles.helper}>Attribuer à</Text>
+        <View style={styles.moduleList}>
+          {delegatedTaskGuests.map((guest) => (
+            <Pressable
+              key={guest.id}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: assignedGuestId === guest.id }}
+              onPress={() => setAssignedGuestId(guest.id)}
+              style={[styles.moduleOption, assignedGuestId === guest.id && styles.moduleOptionSelected]}
+            >
+              <Ionicons
+                name={assignedGuestId === guest.id ? 'radio-button-on' : 'radio-button-off'}
+                size={18}
+                color={colors.primary}
+              />
+              <Text style={styles.moduleText}>{guest.fullName}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <PrimaryButton disabled={saving} label="Attribuer la tâche" onPress={() => void createTask()} />
+        <Text style={[styles.cardTitle, styles.subheading]}>Tâches en cours</Text>
+        {data?.tasks.map((task) => (
+          <TaskRow
+            key={task.id}
+            task={task}
+            guestName={data.guests.find((guest) => guest.id === task.assignedGuestId)?.fullName ?? 'Non attribuée'}
+            onToggle={() => void toggleTask(task)}
+            disabled={saving}
+          />
+        ))}
+        {data && data.tasks.length === 0 ? <Text style={styles.helper}>Aucune tâche attribuée pour le moment.</Text> : null}
+      </View>
+
+      <ChatPanel weddingId={weddingId} accessToken={accessToken} />
+    </ScrollView>
+  )
+}
+
+export function GuestCollaborationScreen({
+  weddingId,
+  accessToken,
+  modules,
+  canEditSelectedModules,
+  onPortalUpdate,
+  onOpenModule,
+  onOpenInvitation,
+  onOpenSettings,
+  onLogout,
+}: {
+  weddingId: string
+  accessToken: string
+  modules: DelegatedModule[]
+  canEditSelectedModules: boolean
+  onPortalUpdate: (portal: InvitationPortal) => void
+  onOpenModule: (module: 'guests' | 'budget' | 'studio' | 'invitation-builder' | 'checkin') => void
+  onOpenInvitation: () => void
+  onOpenSettings: () => void
+  onLogout: () => void
+}) {
+  const [tasks, setTasks] = useState<WeddingTask[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [portalError, setPortalError] = useState('')
+  const portalLoading = useRef(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const workspaceScroll = useRef<ScrollViewInstance | null>(null)
+  const workspaceOffsets = useRef<Record<string, number>>({})
+
+  const navigateTo = (section: string) => {
+    setDrawerOpen(false)
+    workspaceScroll.current?.scrollTo({ y: workspaceOffsets.current[section] ?? 0, animated: true })
+  }
+
+  const refreshPortal = useCallback(async () => {
+    if (portalLoading.current) return
+    portalLoading.current = true
+    try {
+      const portal = await apiRequest<InvitationPortal>('/api/invitations/me', { token: accessToken })
+      onPortalUpdate(portal)
+      setPortalError('')
+    } catch (requestError) {
+      setPortalError(errorMessage(requestError))
+    } finally {
+      portalLoading.current = false
+    }
+  }, [accessToken, onPortalUpdate])
+
+  const loadTasks = useCallback(async (silent = false) => {
+    if (!modules.includes('tasks')) {
+      setTasks([])
+      setLoading(false)
+      return
+    }
+    if (!silent) setLoading(true)
+    try {
+      const result = await apiRequest<{ tasks: WeddingTask[] }>(
+        `/api/weddings/${weddingId}/tasks`,
+        { token: accessToken },
+      )
+      setTasks(result.tasks)
+      setError('')
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    } finally {
+      if (!silent) setLoading(false)
+    }
+  }, [accessToken, modules, weddingId])
+
+  useEffect(() => {
+    void loadTasks()
+    const interval = setInterval(() => void loadTasks(true), 5_000)
+    return () => clearInterval(interval)
+  }, [loadTasks])
+
+  useEffect(() => {
+    void refreshPortal()
+    const interval = setInterval(() => void refreshPortal(), 5_000)
+    return () => clearInterval(interval)
+  }, [refreshPortal])
+
+  const updateTask = async (task: WeddingTask) => {
+    setError('')
+    try {
+      const result = await apiRequest<{ task: WeddingTask }>(
+        `/api/weddings/${weddingId}/tasks/${task.id}`,
+        {
+          method: 'PATCH',
+          token: accessToken,
+          body: { status: task.status === 'completed' ? 'pending' : 'completed' },
+        },
+      )
+      setTasks((current) => current.map((item) => item.id === task.id ? result.task : item))
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    }
+  }
+
+  return (
+    <View style={styles.workspaceScreen}>
+      <View style={styles.workspaceTopbar}>
+        <Pressable
+          accessibilityLabel="Ouvrir le menu de navigation"
+          accessibilityRole="button"
+          accessibilityState={{ expanded: drawerOpen }}
+          onPress={() => setDrawerOpen(true)}
+          style={styles.workspaceMenuButton}
+        >
+          <Ionicons name="menu-outline" size={24} color={colors.ink} />
+        </Pressable>
+        <View style={styles.workspaceBrand}>
+          <Text style={styles.workspaceBrandName}>Wednora</Text>
+          <Text style={styles.workspaceBrandCaption}>ESPACE INVITÉ</Text>
+        </View>
+        <NotificationBell accessToken={accessToken} />
+        <Pressable accessibilityLabel="Quitter cet espace" accessibilityRole="button" onPress={onLogout} style={styles.workspaceMenuButton}>
+          <Ionicons name="log-out-outline" size={20} color={colors.primary} />
+        </Pressable>
+      </View>
+      <ScrollView ref={workspaceScroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View onLayout={(event) => { workspaceOffsets.current.home = event.nativeEvent.layout.y }} style={styles.hero}>
+        <Text style={styles.eyebrow}>ESPACE INVITÉ DÉLÉGUÉ</Text>
+        <Text style={styles.title}>Merci pour votre aide !</Text>
+        <Text style={styles.description}>Vos accès et les tâches qui vous sont confiées sont partagés avec le couple.</Text>
+      </View>
+      <AdminAnnouncements accessToken={accessToken} />
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      {portalError ? <Text accessibilityRole="alert" style={styles.error}>{portalError}</Text> : null}
+      <View onLayout={(event) => { workspaceOffsets.current.modules = event.nativeEvent.layout.y }} style={styles.card}>
+        <Text style={styles.cardTitle}>Mes modules</Text>
+        {modules.includes('tasks') ? (
+          <View style={styles.moduleLink}>
+            <Ionicons name="checkbox-outline" size={19} color={colors.primary} />
+            <Text style={styles.moduleText}>Tâches assignées</Text>
+          </View>
+        ) : null}
+        {modules.includes('guest_rsvp') ? (
+          <ModuleLink icon="people-outline" label="Invités, RSVP et boissons" onPress={() => onOpenModule('guests')} />
+        ) : null}
+        {modules.includes('guest_checkin') ? (
+          <ModuleLink icon="scan-outline" label="Accueil & placement" onPress={() => onOpenModule('checkin')} />
+        ) : null}
+        {modules.includes('budget_suppliers') ? (
+          <ModuleLink icon="wallet-outline" label="Budget et prestataires" onPress={() => onOpenModule('budget')} />
+        ) : null}
+        {modules.includes('invitations_studio') && modules.includes('guest_rsvp') ? (
+          <>
+            <ModuleLink icon="mail-open-outline" label="Faire-part" onPress={() => onOpenModule('invitation-builder')} />
+          </>
+        ) : null}
+        {modules.includes('invitations_studio') ? (
+          <>
+            <ModuleLink icon="color-palette-outline" label="Studio" onPress={() => onOpenModule('studio')} />
+          </>
+        ) : null}
+        <ModuleLink icon="mail-outline" label="Mon invitation et mon RSVP" onPress={onOpenInvitation} />
+        <Pressable accessibilityRole="button" onPress={onLogout} style={styles.logoutButton}>
+          <Ionicons name="log-out-outline" size={17} color={colors.muted} />
+          <Text style={styles.logoutText}>Quitter cet espace</Text>
+        </Pressable>
+      </View>
+      {modules.includes('tasks') ? (
+        <View onLayout={(event) => { workspaceOffsets.current.tasks = event.nativeEvent.layout.y }} style={styles.card}>
+          <Text style={styles.cardTitle}>Mes tâches</Text>
+          {loading ? <ActivityIndicator color={colors.primary} /> : null}
+          {tasks.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              guestName=""
+              onToggle={() => void updateTask(task)}
+              disabled={!canEditSelectedModules}
+            />
+          ))}
+          {!loading && tasks.length === 0 ? <Text style={styles.helper}>Aucune tâche ne vous est attribuée pour le moment.</Text> : null}
+        </View>
+      ) : null}
+      <View onLayout={(event) => { workspaceOffsets.current.chat = event.nativeEvent.layout.y }}>
+        <ChatPanel weddingId={weddingId} accessToken={accessToken} senderType="guest" />
+      </View>
+      </ScrollView>
+      {drawerOpen ? (
+        <View style={styles.workspaceDrawerLayer}>
+          <Pressable accessibilityLabel="Fermer le menu" accessibilityRole="button" onPress={() => setDrawerOpen(false)} style={styles.workspaceDrawerScrim} />
+          <View style={styles.workspaceDrawer}>
+            <View style={styles.workspaceDrawerHeader}>
+              <View>
+                <Text style={styles.workspaceDrawerBrand}>Wednora</Text>
+                <Text style={styles.workspaceDrawerCaption}>VOTRE ESPACE INVITÉ</Text>
+              </View>
+              <Pressable accessibilityLabel="Fermer le menu" accessibilityRole="button" onPress={() => setDrawerOpen(false)}>
+                <Ionicons name="close" size={23} color={colors.white} />
+              </Pressable>
+            </View>
+            <WorkspaceDrawerAction icon="home-outline" label="Tableau de bord" onPress={() => navigateTo('home')} />
+            <WorkspaceDrawerAction icon="mail-open-outline" label="Mon invitation et RSVP" onPress={() => {
+              setDrawerOpen(false)
+              onOpenInvitation()
+            }} />
+            {modules.includes('tasks') ? (
+              <WorkspaceDrawerAction icon="checkbox-outline" label="Tâches assignées" onPress={() => navigateTo('tasks')} />
+            ) : null}
+            {modules.includes('guest_rsvp') ? (
+              <WorkspaceDrawerAction icon="people-outline" label="Invités et boissons" onPress={() => {
+                setDrawerOpen(false)
+                onOpenModule('guests')
+              }} />
+            ) : null}
+            {modules.includes('guest_checkin') ? (
+              <WorkspaceDrawerAction icon="scan-outline" label="Accueil & placement" onPress={() => {
+                setDrawerOpen(false)
+                onOpenModule('checkin')
+              }} />
+            ) : null}
+            {modules.includes('budget_suppliers') ? (
+              <WorkspaceDrawerAction icon="wallet-outline" label="Budget et prestataires" onPress={() => {
+                setDrawerOpen(false)
+                onOpenModule('budget')
+              }} />
+            ) : null}
+            {modules.includes('invitations_studio') ? (
+              <WorkspaceDrawerAction icon="color-palette-outline" label="Studio" onPress={() => {
+                setDrawerOpen(false)
+                onOpenModule('studio')
+              }} />
+            ) : null}
+            <WorkspaceDrawerAction icon="chatbubbles-outline" label="Messagerie" onPress={() => navigateTo('chat')} />
+            <WorkspaceDrawerAction icon="settings-outline" label="Paramètres" onPress={() => {
+              setDrawerOpen(false)
+              onOpenSettings()
+            }} />
+            <View style={styles.workspaceDrawerDivider} />
+            <WorkspaceDrawerAction icon="log-out-outline" label="Quitter" onPress={onLogout} />
+          </View>
+        </View>
+      ) : null}
+    </View>
+  )
+}
+
+function ChatPanel({
+  weddingId,
+  accessToken,
+  senderType = 'couple',
+}: {
+  weddingId: string
+  accessToken: string
+  senderType?: 'guest' | 'couple'
+}) {
+  const [messages, setMessages] = useState<WeddingChatMessage[]>([])
+  const [draft, setDraft] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [recordedUri, setRecordedUri] = useState<string | null>(null)
+  const [recordedDurationMs, setRecordedDurationMs] = useState(0)
+  const [error, setError] = useState('')
+  const inFlight = useRef(false)
+  const { width, height } = useWindowDimensions()
+  const insets = useSafeAreaInsets()
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
+  const recorderState = useAudioRecorderState(recorder)
+  const messageListHeight = Math.max(
+    120,
+    Math.min(320, height - insets.top - insets.bottom - 330),
+  )
+
+  const load = useCallback(async (silent = false) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    if (!silent) setLoading(true)
+    try {
+      const result = await apiRequest<{ messages: WeddingChatMessage[] }>(
+        `/api/weddings/${weddingId}/messages`,
+        { token: accessToken },
+      )
+      setMessages((current) => {
+        const existingById = new Map(current.map((message) => [message.id, message]))
+        const latest = result.messages.map((message) => {
+          const existing = existingById.get(message.id)
+          return existing?.audioUrl
+            && existing.audioUrlExpiresAt
+            && existing.audioUrlExpiresAt > Date.now() + 60_000
+            && message.audioUrl
+            ? {
+              ...message,
+              audioUrl: existing.audioUrl,
+              audioUrlExpiresAt: existing.audioUrlExpiresAt,
+            }
+            : message
+        })
+        const pending = current.filter((message) => message.deliveryStatus === 'sending')
+        return [...latest, ...pending].slice(-100)
+      })
+      setError('')
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    } finally {
+      inFlight.current = false
+      if (!silent) setLoading(false)
+    }
+  }, [accessToken, weddingId])
+
+  useEffect(() => {
+    void load()
+    const interval = setInterval(() => void load(true), 2_500)
+    return () => clearInterval(interval)
+  }, [load])
+
+  const send = () => {
+    const body = draft.trim()
+    if (!body) return
+    setError('')
+    setDraft('')
+    const optimisticId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const optimisticMessage: WeddingChatMessage = {
+      id: optimisticId,
+      senderName: 'Vous',
+      senderType,
+      isMine: true,
+      body,
+      createdAt: new Date().toISOString(),
+      type: 'text',
+      audioDurationSeconds: null,
+      audioUrl: null,
+      audioUrlExpiresAt: null,
+      deliveryStatus: 'sending',
+    }
+    setMessages((current) => [...current, optimisticMessage].slice(-100))
+
+    void apiRequest<{ message: WeddingChatMessage }>(
+      `/api/weddings/${weddingId}/messages`,
+      { method: 'POST', token: accessToken, body: { body } },
+    ).then(({ message }) => {
+      setMessages((current) => current.map((item) => item.id === optimisticId ? message : item))
+    }).catch((requestError: unknown) => {
+      setMessages((current) => current.filter((item) => item.id !== optimisticId))
+      setDraft((current) => current || body)
+      setError(errorMessage(requestError))
+    })
+  }
+
+  const startRecording = async () => {
+    setError('')
+    setRecordedUri(null)
+    setRecordedDurationMs(0)
+    try {
+      const permission = await AudioModule.requestRecordingPermissionsAsync()
+      if (!permission.granted) {
+        setError('Autorisez l’accès au microphone pour enregistrer un message vocal.')
+        return
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
+      await recorder.prepareToRecordAsync()
+      recorder.record()
+    } catch (recordingError) {
+      setError(errorMessage(recordingError))
+    }
+  }
+
+  const stopRecording = async () => {
+    try {
+      const duration = recorderState.durationMillis
+      await recorder.stop()
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })
+      if (!recorder.uri) {
+        setError('L’enregistrement vocal n’a pas pu être préparé.')
+        return
+      }
+      setRecordedUri(recorder.uri)
+      setRecordedDurationMs(Math.max(1000, duration))
+    } catch (recordingError) {
+      setError(errorMessage(recordingError))
+    }
+  }
+
+  useEffect(() => {
+    if (recorderState.isRecording && recorderState.durationMillis >= 120_000) {
+      void stopRecording()
+    }
+  }, [recorderState.durationMillis, recorderState.isRecording])
+
+  const sendVoiceMessage = async () => {
+    if (!recordedUri || !recordedDurationMs) return
+    setError('')
+    const optimisticId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const optimisticMessage: WeddingChatMessage = {
+      id: optimisticId,
+      senderName: 'Vous',
+      senderType,
+      isMine: true,
+      body: 'Message vocal',
+      createdAt: new Date().toISOString(),
+      type: 'voice',
+      audioDurationSeconds: Math.ceil(recordedDurationMs / 1000),
+      audioUrl: recordedUri,
+      audioUrlExpiresAt: null,
+      deliveryStatus: 'sending',
+    }
+    setMessages((current) => [...current, optimisticMessage].slice(-100))
+    const uri = recordedUri
+    const durationMs = recordedDurationMs
+    setRecordedUri(null)
+    setRecordedDurationMs(0)
+
+    try {
+      const audioFile = await fetch(uri).then((result) => result.blob())
+      const result = await apiUpload<{ message: WeddingChatMessage }>(
+        `/api/weddings/${weddingId}/messages/voice`,
+        audioFile,
+        'audio/mp4',
+        accessToken,
+        { 'X-Audio-Duration-Ms': String(durationMs) },
+      )
+      setMessages((current) => current.map((item) => item.id === optimisticId ? result.message : item))
+    } catch (requestError) {
+      setMessages((current) => current.filter((item) => item.id !== optimisticId))
+      setRecordedUri(uri)
+      setRecordedDurationMs(durationMs)
+      setError(errorMessage(requestError))
+    }
+  }
+
+  const deleteMessage = (message: WeddingChatMessage) => {
+    Alert.alert('Supprimer ce message ?', 'Cette action est définitive.', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: () => {
+          setMessages((current) => current.filter((item) => item.id !== message.id))
+          void apiRequest(`/api/weddings/${weddingId}/messages/${message.id}`, {
+            method: 'DELETE',
+            token: accessToken,
+          }).catch((requestError: unknown) => {
+            setMessages((current) => [...current, message].sort(
+              (left, right) => left.createdAt.localeCompare(right.createdAt),
+            ).slice(-100))
+            setError(errorMessage(requestError))
+          })
+        },
+      },
+    ])
+  }
+
+  return (
+    <View style={[
+      styles.card,
+      styles.chatCard,
+      {
+        paddingHorizontal: width < 360 ? 12 : 16,
+        marginBottom: Math.max(8, Math.min(insets.bottom, 20)),
+      },
+    ]}>
+      <View style={styles.chatHeading}>
+        <View style={styles.chatHeadingIcon}>
+          <Ionicons name="chatbubbles-outline" size={20} color={colors.primary} />
+        </View>
+        <View style={styles.flexOne}>
+          <Text style={styles.cardTitle}>Messagerie du mariage</Text>
+          <Text style={styles.helper}>Messages privés · synchronisation automatique</Text>
+        </View>
+        <View style={styles.chatLiveIndicator}>
+          <View style={styles.liveDot} />
+          {width >= 360 ? <Text style={styles.liveLabel}>EN DIRECT</Text> : null}
+        </View>
+      </View>
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      <ScrollView style={[styles.messageList, { maxHeight: messageListHeight }]} nestedScrollEnabled>
+        {messages.map((message) => (
+          <View key={message.id} style={[styles.message, message.isMine ? styles.ownMessage : styles.otherMessage]}>
+            <View style={styles.rowBetween}>
+              <Text style={[styles.messageSender, message.isMine && styles.ownMessageText]}>{message.senderName}</Text>
+              <View style={styles.messageActions}>
+                <Text style={[styles.messageTime, message.isMine && styles.ownMessageSubtext]}>{new Date(message.createdAt).toLocaleTimeString(getRuntimeLocale(), { hour: '2-digit', minute: '2-digit' })}</Text>
+                {message.isMine && !message.deliveryStatus ? (
+                  <Pressable
+                    accessibilityLabel="Supprimer mon message"
+                    accessibilityRole="button"
+                    onPress={() => deleteMessage(message)}
+                    style={styles.deleteMessageButton}
+                  >
+                    <Ionicons name="trash-outline" size={15} color={colors.white} />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+            {message.type === 'voice' ? (
+              <VoiceMessagePlayer message={message} isOwn={message.isMine} />
+            ) : (
+              <Text style={[styles.messageBody, message.isMine && styles.ownMessageText]}>{message.body}</Text>
+            )}
+            {message.deliveryStatus === 'sending' ? <Text style={[styles.deliveryStatus, message.isMine && styles.ownMessageSubtext]}>Envoi…</Text> : null}
+          </View>
+        ))}
+        {loading && messages.length === 0 ? <ActivityIndicator color={colors.primary} /> : null}
+        {!loading && messages.length === 0 ? <Text style={styles.helper}>Aucun message pour le moment. Lancez la conversation !</Text> : null}
+      </ScrollView>
+      {recorderState.isRecording ? (
+        <View style={styles.recordingPreview}>
+          <View style={styles.recordingPulse} />
+          <Text style={styles.recordingLabel}>Enregistrement · {formatDuration(recorderState.durationMillis)}</Text>
+          <Pressable accessibilityLabel="Arrêter l’enregistrement" accessibilityRole="button" onPress={() => void stopRecording()} style={styles.sendButton}>
+            <Ionicons name="stop" size={18} color={colors.white} />
+          </Pressable>
+        </View>
+      ) : recordedUri ? (
+        <View style={styles.recordingPreview}>
+          <Text style={styles.recordingLabel}>Message vocal · {formatDuration(recordedDurationMs)}</Text>
+          <Pressable accessibilityLabel="Annuler le message vocal" accessibilityRole="button" onPress={() => setRecordedUri(null)} style={styles.voiceCancelButton}>
+            <Ionicons name="close" size={19} color={colors.muted} />
+          </Pressable>
+          <Pressable accessibilityLabel="Envoyer le message vocal" accessibilityRole="button" onPress={() => void sendVoiceMessage()} style={styles.sendButton}>
+            <Ionicons name="send" size={17} color={colors.white} />
+          </Pressable>
+        </View>
+      ) : (
+        <View style={styles.sendRow}>
+          <TextInput
+            accessibilityLabel="Écrire un message"
+            maxLength={2000}
+            multiline
+            onChangeText={setDraft}
+            placeholder="Écrire un message…"
+            placeholderTextColor={colors.outline}
+            style={[styles.input, styles.messageInput]}
+            value={draft}
+          />
+          <Pressable accessibilityLabel="Enregistrer un message vocal" accessibilityRole="button" onPress={() => void startRecording()} style={styles.voiceButton}>
+            <Ionicons name="mic-outline" size={20} color={colors.primary} />
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Envoyer le message"
+            accessibilityRole="button"
+            disabled={!draft.trim()}
+            onPress={send}
+            style={[styles.sendButton, !draft.trim() && styles.disabled]}
+          >
+            <Ionicons name="send" size={17} color={colors.white} />
+          </Pressable>
+        </View>
+      )}
+    </View>
+  )
+}
+
+function VoiceMessagePlayer({ message, isOwn }: { message: WeddingChatMessage; isOwn: boolean }) {
+  const player = useAudioPlayer(message.audioUrl)
+  const status = useAudioPlayerStatus(player)
+  return (
+    <View style={styles.voicePlayer}>
+      <Pressable
+        accessibilityLabel={status.playing ? 'Mettre en pause le message vocal' : 'Écouter le message vocal'}
+        accessibilityRole="button"
+        disabled={!message.audioUrl}
+        onPress={() => status.playing ? player.pause() : player.play()}
+        style={[styles.voicePlayButton, isOwn && styles.ownVoicePlayButton]}
+      >
+        <Ionicons name={status.playing ? 'pause' : 'play'} size={18} color={isOwn ? colors.primary : colors.white} />
+      </Pressable>
+      <View style={styles.voiceProgress}>
+        <View style={[styles.voiceTrack, isOwn && styles.ownVoiceTrack]}>
+          <View style={[styles.voiceTrackProgress, isOwn && styles.ownVoiceTrackProgress, { width: `${status.duration > 0 ? Math.min(100, status.currentTime / status.duration * 100) : 0}%` }]} />
+        </View>
+        <Text style={[styles.voiceDuration, isOwn && styles.ownMessageSubtext]}>
+          {formatDuration((message.audioDurationSeconds ?? 0) * 1000)}
+        </Text>
+      </View>
+    </View>
+  )
+}
+
+function formatDuration(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+function TaskRow({
+  task,
+  guestName,
+  onToggle,
+  disabled,
+}: {
+  task: WeddingTask
+  guestName: string
+  onToggle: () => void
+  disabled: boolean
+}) {
+  const complete = task.status === 'completed'
+  return (
+    <View style={styles.taskRow}>
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: complete }}
+        disabled={disabled}
+        onPress={onToggle}
+        style={styles.taskCheck}
+      >
+        <Ionicons name={complete ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={complete ? colors.sage : colors.outline} />
+      </Pressable>
+      <View style={styles.flexOne}>
+        <Text style={[styles.taskTitle, complete && styles.taskComplete]}>{task.title}</Text>
+        {task.description ? <Text style={styles.helper}>{task.description}</Text> : null}
+        <Text style={styles.taskMeta}>
+          {guestName ? `Attribuée à ${guestName}` : task.dueAt ? `Échéance : ${new Date(`${task.dueAt}T00:00:00`).toLocaleDateString(getRuntimeLocale())}` : 'Tâche partagée'}
+          {guestName && task.dueAt ? ` · ${new Date(`${task.dueAt}T00:00:00`).toLocaleDateString(getRuntimeLocale())}` : ''}
+        </Text>
+      </View>
+    </View>
+  )
+}
+
+function ModuleLink({
+  icon,
+  label,
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name']
+  label: string
+  onPress: () => void
+}) {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={styles.moduleLink}>
+      <Ionicons name={icon} size={19} color={colors.primary} />
+      <Text style={styles.moduleText}>{label}</Text>
+      <Ionicons name="chevron-forward" size={16} color={colors.outline} />
+    </Pressable>
+  )
+}
+
+function WorkspaceDrawerAction({
+  icon,
+  label,
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name']
+  label: string
+  onPress: () => void
+}) {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={styles.workspaceDrawerAction}>
+      <Ionicons name={icon} size={19} color="#F1C28E" />
+      <Text style={styles.workspaceDrawerActionText}>{label}</Text>
+      <Ionicons name="chevron-forward" size={16} color="#DCE5EB" />
+    </Pressable>
+  )
+}
+
+function PrimaryButton({
+  label,
+  onPress,
+  disabled,
+}: {
+  label: string
+  onPress: () => void
+  disabled: boolean
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={onPress}
+      style={[styles.primaryButton, disabled && styles.disabled]}
+    >
+      <Text style={styles.primaryButtonText}>{label}</Text>
+    </Pressable>
+  )
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Une erreur inattendue est survenue.'
+}
+
+const styles = createThemedStyles(() => StyleSheet.create({
+  workspaceScreen: { flex: 1, backgroundColor: colors.background },
+  workspaceTopbar: { minHeight: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10, backgroundColor: colors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.outlineSoft },
+  workspaceMenuButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceHigh },
+  workspaceBrand: { flex: 1 },
+  workspaceBrandName: { color: colors.ink, fontFamily: 'PlayfairDisplay_600SemiBold', fontSize: 17 },
+  workspaceBrandCaption: { color: colors.muted, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 8, letterSpacing: 1.2 },
+  workspaceDrawerLayer: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 20, flexDirection: 'row' },
+  workspaceDrawerScrim: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(0,0,0,0.42)' },
+  workspaceDrawer: { width: '82%', maxWidth: 320, height: '100%', backgroundColor: '#172B3F', paddingTop: 28, paddingHorizontal: 16, gap: 8, elevation: 10 },
+  workspaceDrawerHeader: { minHeight: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  workspaceDrawerBrand: { color: colors.white, fontFamily: 'PlayfairDisplay_600SemiBold', fontSize: 21 },
+  workspaceDrawerCaption: { color: '#DCE5EB', fontFamily: 'PlusJakartaSans_500Medium', fontSize: 8, letterSpacing: 1.2 },
+  workspaceDrawerAction: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)' },
+  workspaceDrawerActionText: { flex: 1, color: colors.white, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 12 },
+  workspaceDrawerDivider: { height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.2)', marginVertical: 8 },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: 16, paddingBottom: 40, gap: 16 },
+  hero: { padding: 20, borderRadius: 22, backgroundColor: '#172B3F', gap: 7 },
+  eyebrow: { color: '#FFB84D', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9, letterSpacing: 1.4 },
+  title: { color: colors.white, fontFamily: 'PlayfairDisplay_600SemiBold', fontSize: 26 },
+  description: { color: '#DCE5EB', fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, lineHeight: 18 },
+  card: { padding: 16, borderRadius: 20, borderWidth: 1, borderColor: colors.outlineSoft, backgroundColor: colors.white, gap: 11 },
+  cardTitle: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 15 },
+  subheading: { marginTop: 10 },
+  helper: { color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 11, lineHeight: 16 },
+  error: { padding: 10, borderRadius: 12, backgroundColor: '#FCE8E5', color: '#A22F22', fontFamily: 'PlusJakartaSans_500Medium', fontSize: 11 },
+  notice: { padding: 11, borderRadius: 12, backgroundColor: colors.sageLight, color: colors.sage, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 11 },
+  input: { minHeight: 46, borderRadius: 13, borderWidth: 1, borderColor: colors.outlineSoft, paddingHorizontal: 12, paddingVertical: 9, color: colors.ink, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 13 },
+  multiline: { minHeight: 72, textAlignVertical: 'top' },
+  primaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.primary, paddingHorizontal: 13 },
+  primaryButtonText: { color: colors.white, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12 },
+  disabled: { opacity: 0.48 },
+  guestGrant: { paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.outlineSoft, gap: 10 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  flexOne: { flex: 1 },
+  guestName: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13 },
+  guestStatus: { color: colors.sage, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10 },
+  inactive: { color: '#A22F22' },
+  moduleList: { gap: 7 },
+  moduleOption: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 10, borderRadius: 12, backgroundColor: colors.surfaceHigh },
+  moduleOptionSelected: { backgroundColor: colors.roseLight },
+  moduleText: { flex: 1, color: colors.ink, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 11 },
+  moduleToggleTrack: { width: 42, height: 24, borderRadius: 12, backgroundColor: colors.surfaceHighest, padding: 3, justifyContent: 'center' },
+  moduleToggleTrackActive: { backgroundColor: colors.sage },
+  moduleToggleThumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: colors.white },
+  moduleToggleThumbActive: { alignSelf: 'flex-end' },
+  taskRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.outlineSoft },
+  taskCheck: { paddingTop: 1 },
+  taskTitle: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12 },
+  taskComplete: { color: colors.muted, textDecorationLine: 'line-through' },
+  taskMeta: { color: colors.primary, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 9, marginTop: 4 },
+  moduleLink: { minHeight: 43, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 9, borderRadius: 12, backgroundColor: colors.surfaceHigh },
+  logoutButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, minHeight: 40, marginTop: 5 },
+  logoutText: { color: colors.muted, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 11 },
+  chatCard: { gap: 13, borderColor: '#E8D9D2', shadowColor: '#5A3328', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
+  chatHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  chatHeadingIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: colors.roseLight },
+  chatLiveIndicator: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 12, backgroundColor: colors.sageLight },
+  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sage },
+  liveLabel: { color: colors.sage, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 8, letterSpacing: 0.5 },
+  messageList: { maxHeight: 320, minHeight: 115, paddingVertical: 2 },
+  message: { maxWidth: '88%', padding: 11, marginBottom: 8, borderRadius: 16, gap: 5 },
+  ownMessage: { alignSelf: 'flex-end', backgroundColor: colors.primary, borderBottomRightRadius: 5 },
+  otherMessage: { alignSelf: 'flex-start', backgroundColor: colors.surfaceHigh, borderBottomLeftRadius: 5 },
+  messageSender: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10 },
+  messageTime: { color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 9 },
+  messageBody: { color: colors.ink, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, lineHeight: 17 },
+  ownMessageText: { color: colors.white },
+  ownMessageSubtext: { color: '#F6D8CB' },
+  messageActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  deleteMessageButton: { width: 25, height: 25, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: 'rgba(255,255,255,0.16)' },
+  deliveryStatus: { color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 9, textAlign: 'right' },
+  sendRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  messageInput: { flex: 1, minHeight: 44, maxHeight: 100, borderRadius: 18, backgroundColor: colors.surface },
+  sendButton: { width: 43, height: 43, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: colors.primary },
+  voiceButton: { width: 43, height: 43, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: colors.roseLight },
+  voicePlayer: { minWidth: 170, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  voicePlayButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: colors.primary },
+  ownVoicePlayButton: { backgroundColor: colors.white },
+  voiceProgress: { flex: 1, gap: 5 },
+  voiceTrack: { height: 4, overflow: 'hidden', borderRadius: 2, backgroundColor: colors.outlineSoft },
+  ownVoiceTrack: { backgroundColor: 'rgba(255,255,255,0.35)' },
+  voiceTrackProgress: { height: '100%', borderRadius: 2, backgroundColor: colors.primary },
+  ownVoiceTrackProgress: { backgroundColor: colors.white },
+  voiceDuration: { color: colors.muted, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 9 },
+  recordingPreview: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, borderRadius: 15, backgroundColor: colors.surface },
+  recordingPulse: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#C43B32' },
+  recordingLabel: { flex: 1, color: colors.ink, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 11 },
+  voiceCancelButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.surfaceHigh },
+}));

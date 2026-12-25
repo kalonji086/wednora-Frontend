@@ -1,0 +1,72 @@
+{
+  "expo": {
+    "name": "Wednora",
+    "slug": "wednora",
+    "owner": "wednora",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/wednora-app-icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "versionCode": 2,
+      "googleServicesFile": "./google-services.json",
+      "adaptiveIcon": {
+        "backgroundColor": "#FFF8F3",
+        "foregroundImage": "./assets/wednora-app-icon.png"
+      },
+      "softwareKeyboardLayoutMode": "pan",
+      "predictiveBackGestureEnabled": true,
+      "package": "com.discution.wednora",
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/wednora-app-icon.png"
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FFF8F3",
+          "image": "./assets/wednora-splash-logo.png",
+          "imageWidth": 280,
+          "resizeMode": "contain"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Wednora utilise votre position uniquement pour afficher votre position sur la carte du lieu du mariage."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Wednora utilise la caméra pour scanner les invitations à l’entrée du mariage."
+        }
+      ],
+      "expo-notifications",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Wednora utilise le microphone pour enregistrer les messages vocaux du mariage.",
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "498f618a-9cdb-4935-ab2a-e37bdc6e4dc3"
+      }
+    }
+  }
+}
