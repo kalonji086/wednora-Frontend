@@ -391,18 +391,7 @@ function AdminHeader({
         <Text style={styles.eyebrow}>ATELIER NUPTIAL</Text>
         <Heading style={styles.adminTitle}>{title}</Heading>
       </View>
-      {onLogout ? (
-        <Pressable
-          accessibilityLabel="Se déconnecter"
-          accessibilityRole="button"
-          onPress={onLogout}
-          style={styles.headerIcon}
-        >
-          <Icon name="log-out-outline" size={20} color={colors.muted} />
-        </Pressable>
-      ) : (
-        <View style={styles.headerIcon} />
-      )}
+      <View style={styles.headerIcon} />
     </View>
   );
 }
@@ -2509,15 +2498,12 @@ function AppContent() {
           <AdminHeader
             title="Messagerie"
             onBack={() => setRoute(guestOnly ? 'guest-workspace' : 'collaboration')}
-            onLogout={logoutCurrentSession}
           />
-          <ScrollView contentContainerStyle={styles.adminContent}>
-            <ChatPanel
-              weddingId={activeWeddingId}
-              accessToken={activeAccessToken}
-              senderType={guestOnly ? 'guest' : 'couple'}
-            />
-          </ScrollView>
+          <ChatPanel
+            weddingId={activeWeddingId}
+            accessToken={activeAccessToken}
+            senderType={guestOnly ? 'guest' : 'couple'}
+          />
         </SafeAreaView>
       ) : route === 'services' && activeWedding && organizerSession ? (
         <SafeAreaView style={styles.safeArea}>

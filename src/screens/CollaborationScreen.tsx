@@ -675,9 +675,6 @@ export function GuestCollaborationScreen({
           <Text style={styles.workspaceBrandCaption}>ESPACE INVITÉ</Text>
         </View>
         <NotificationBell accessToken={accessToken} />
-        <Pressable accessibilityLabel="Quitter cet espace" accessibilityRole="button" onPress={onLogout} style={styles.workspaceMenuButton}>
-          <Ionicons name="log-out-outline" size={20} color={colors.primary} />
-        </Pressable>
       </View>
       <ScrollView ref={workspaceScroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View onLayout={(event) => { workspaceOffsets.current.home = event.nativeEvent.layout.y }} style={styles.hero}>
@@ -816,14 +813,9 @@ export function ChatPanel({
   const [recordedDurationMs, setRecordedDurationMs] = useState(0)
   const [error, setError] = useState('')
   const inFlight = useRef(false)
-  const { width, height } = useWindowDimensions()
   const insets = useSafeAreaInsets()
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
   const recorderState = useAudioRecorderState(recorder)
-  const messageListHeight = Math.max(
-    120,
-    Math.min(320, height - insets.top - insets.bottom - 330),
-  )
 
   const load = useCallback(async (silent = false) => {
     if (inFlight.current) return
@@ -1004,35 +996,30 @@ export function ChatPanel({
   }
 
   return (
-    <View style={[
-      styles.card,
-      styles.chatCard,
-      {
-        paddingHorizontal: width < 360 ? 12 : 16,
-        marginBottom: Math.max(8, Math.min(insets.bottom, 20)),
-      },
-    ]}>
-      <View style={styles.chatHeading}>
-        <View style={styles.chatHeadingIcon}>
-          <Ionicons name="chatbubbles-outline" size={20} color={colors.primary} />
+    <View style={[styles.whatsappScreen, { paddingBottom: Math.max(6, insets.bottom) }]}>
+      <View style={styles.whatsappConversationHeader}>
+        <View style={styles.whatsappAvatar}>
+          <Ionicons name="heart" size={19} color={colors.white} />
         </View>
         <View style={styles.flexOne}>
-          <Text style={styles.cardTitle}>Messagerie du mariage</Text>
-          <Text style={styles.helper}>Messages privés · synchronisation automatique</Text>
+          <Text style={styles.whatsappContactName}>Mariage</Text>
+          <Text style={styles.whatsappPresence}>en ligne</Text>
         </View>
-        <View style={styles.chatLiveIndicator}>
-          <View style={styles.liveDot} />
-          {width >= 360 ? <Text style={styles.liveLabel}>EN DIRECT</Text> : null}
-        </View>
+        <Ionicons name="videocam-outline" size={21} color="#FFFFFF" />
+        <Ionicons name="call-outline" size={20} color="#FFFFFF" />
       </View>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-      <ScrollView style={[styles.messageList, { maxHeight: messageListHeight }]} nestedScrollEnabled>
+      <ScrollView
+        style={styles.whatsappMessages}
+        contentContainerStyle={styles.whatsappMessagesContent}
+        nestedScrollEnabled
+      >
         {messages.map((message) => (
-          <View key={message.id} style={[styles.message, message.isMine ? styles.ownMessage : styles.otherMessage]}>
+          <View key={message.id} style={[styles.whatsappBubble, message.isMine ? styles.whatsappOwnBubble : styles.whatsappOtherBubble]}>
             <View style={styles.rowBetween}>
-              <Text style={[styles.messageSender, message.isMine && styles.ownMessageText]}>{message.senderName}</Text>
+              {!message.isMine ? <Text style={styles.whatsappSender}>{message.senderName}</Text> : null}
               <View style={styles.messageActions}>
-                <Text style={[styles.messageTime, message.isMine && styles.ownMessageSubtext]}>{new Date(message.createdAt).toLocaleTimeString(getRuntimeLocale(), { hour: '2-digit', minute: '2-digit' })}</Text>
+                <Text style={styles.whatsappTime}>{new Date(message.createdAt).toLocaleTimeString(getRuntimeLocale(), { hour: '2-digit', minute: '2-digit' })}</Text>
                 {message.isMine && !message.deliveryStatus ? (
                   <Pressable
                     accessibilityLabel="Supprimer mon message"
@@ -1040,7 +1027,7 @@ export function ChatPanel({
                     onPress={() => deleteMessage(message)}
                     style={styles.deleteMessageButton}
                   >
-                    <Ionicons name="trash-outline" size={15} color={colors.white} />
+                    <Ionicons name="trash-outline" size={13} color={colors.muted} />
                   </Pressable>
                 ) : null}
               </View>
@@ -1048,13 +1035,13 @@ export function ChatPanel({
             {message.type === 'voice' ? (
               <VoiceMessagePlayer message={message} isOwn={message.isMine} />
             ) : (
-              <Text style={[styles.messageBody, message.isMine && styles.ownMessageText]}>{message.body}</Text>
+              <Text style={styles.whatsappMessageBody}>{message.body}</Text>
             )}
-            {message.deliveryStatus === 'sending' ? <Text style={[styles.deliveryStatus, message.isMine && styles.ownMessageSubtext]}>Envoi…</Text> : null}
+            {message.deliveryStatus === 'sending' ? <Text style={styles.whatsappDelivery}>Envoi…</Text> : null}
           </View>
         ))}
         {loading && messages.length === 0 ? <ActivityIndicator color={colors.primary} /> : null}
-        {!loading && messages.length === 0 ? <Text style={styles.helper}>Aucun message pour le moment. Lancez la conversation !</Text> : null}
+        {!loading && messages.length === 0 ? <Text style={styles.whatsappEmpty}>Aucun message pour le moment.</Text> : null}
       </ScrollView>
       {recorderState.isRecording ? (
         <View style={styles.recordingPreview}>
@@ -1075,7 +1062,7 @@ export function ChatPanel({
           </Pressable>
         </View>
       ) : (
-        <View style={styles.sendRow}>
+        <View style={styles.whatsappComposer}>
           <TextInput
             accessibilityLabel="Écrire un message"
             maxLength={2000}
@@ -1083,10 +1070,10 @@ export function ChatPanel({
             onChangeText={setDraft}
             placeholder="Écrire un message…"
             placeholderTextColor={colors.outline}
-            style={[styles.input, styles.messageInput]}
+            style={styles.whatsappInput}
             value={draft}
           />
-          <Pressable accessibilityLabel="Enregistrer un message vocal" accessibilityRole="button" onPress={() => void startRecording()} style={styles.voiceButton}>
+          <Pressable accessibilityLabel="Enregistrer un message vocal" accessibilityRole="button" onPress={() => void startRecording()} style={styles.whatsappMicButton}>
             <Ionicons name="mic-outline" size={20} color={colors.primary} />
           </Pressable>
           <Pressable
@@ -1094,9 +1081,9 @@ export function ChatPanel({
             accessibilityRole="button"
             disabled={!draft.trim()}
             onPress={send}
-            style={[styles.sendButton, !draft.trim() && styles.disabled]}
+            style={[styles.whatsappSendButton, !draft.trim() && styles.disabled]}
           >
-            <Ionicons name="send" size={17} color={colors.white} />
+            <Ionicons name={draft.trim() ? 'send' : 'mic'} size={17} color={colors.white} />
           </Pressable>
         </View>
       )}
@@ -1314,6 +1301,25 @@ const styles = createThemedStyles(() => StyleSheet.create({
   logoutButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, minHeight: 40, marginTop: 5 },
   logoutText: { color: colors.muted, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 11 },
   chatCard: { gap: 13, borderColor: '#E8D9D2', shadowColor: '#5A3328', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
+  whatsappScreen: { flex: 1, backgroundColor: '#ECE5DD' },
+  whatsappConversationHeader: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, backgroundColor: '#075E54' },
+  whatsappAvatar: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: '#128C7E' },
+  whatsappContactName: { color: colors.white, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 14 },
+  whatsappPresence: { color: '#DCE8E6', fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10 },
+  whatsappMessages: { flex: 1 },
+  whatsappMessagesContent: { flexGrow: 1, paddingHorizontal: 10, paddingVertical: 12, gap: 5 },
+  whatsappBubble: { maxWidth: '82%', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 6, marginBottom: 3, gap: 3 },
+  whatsappOwnBubble: { alignSelf: 'flex-end', backgroundColor: '#DCF8C6', borderTopRightRadius: 2 },
+  whatsappOtherBubble: { alignSelf: 'flex-start', backgroundColor: colors.white, borderTopLeftRadius: 2 },
+  whatsappSender: { color: '#128C7E', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10 },
+  whatsappTime: { color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 8 },
+  whatsappMessageBody: { color: '#1F2C33', fontFamily: 'PlusJakartaSans_400Regular', fontSize: 13, lineHeight: 18 },
+  whatsappDelivery: { alignSelf: 'flex-end', color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 8 },
+  whatsappEmpty: { alignSelf: 'center', marginTop: 24, borderRadius: 8, backgroundColor: '#FFF5C4', color: '#5E5740', fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, paddingHorizontal: 10, paddingVertical: 7 },
+  whatsappComposer: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingHorizontal: 7, paddingVertical: 6 },
+  whatsappInput: { flex: 1, minHeight: 42, maxHeight: 100, borderRadius: 21, backgroundColor: colors.white, paddingHorizontal: 14, paddingVertical: 10, color: colors.ink, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 13 },
+  whatsappMicButton: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white },
+  whatsappSendButton: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: '#128C7E' },
   chatHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   chatHeadingIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: colors.roseLight },
   chatLiveIndicator: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 12, backgroundColor: colors.sageLight },
