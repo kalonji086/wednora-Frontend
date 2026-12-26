@@ -2374,7 +2374,6 @@ function AppContent() {
           <AdminHeader
             title="Paramètres"
             onBack={() => setRoute(settingsReturnRoute)}
-            onLogout={organizerSession || guestSession ? logoutCurrentSession : undefined}
           />
           <SettingsScreen
             providerAccessToken={organizerSession?.user.user_metadata.accountType === 'provider'
@@ -2382,6 +2381,7 @@ function AppContent() {
               : undefined}
             onOpenSupport={openSupport}
             onOpenLegal={openLegal}
+            onLogout={organizerSession || guestSession ? logoutCurrentSession : undefined}
           />
         </SafeAreaContextView>
       ) : route === 'guest-workspace' && guestSession ? (
@@ -2455,7 +2455,6 @@ function AppContent() {
             welcomeEmailStatus={welcomeEmailStatus}
             onNavigate={navigate}
             onStudioTab={setStudioTab}
-            onLogout={logoutOrganizer}
           />
           <BottomNav
             screen="home"

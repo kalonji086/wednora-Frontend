@@ -30,10 +30,12 @@ export default function SettingsScreen({
   providerAccessToken,
   onOpenSupport,
   onOpenLegal,
+  onLogout,
 }: {
   providerAccessToken?: string
   onOpenSupport: () => void
   onOpenLegal: (slug: LegalDocumentSlug) => void
+  onLogout?: () => void
 }) {
   const { preferences, ready, storageError, updatePreference, t } = useAppPreferences()
 
@@ -57,8 +59,10 @@ export default function SettingsScreen({
       {providerAccessToken ? <ProviderProfileSettings accessToken={providerAccessToken} /> : null}
 
       <View style={styles.section}>
-        <SectionHeading icon="language-outline" title="Langue" />
-        <Text style={styles.sectionDescription}>Choisissez la langue de l’application.</Text>
+        <SectionHeading icon="options-outline" title="Apparence & langue" />
+        <Text style={styles.sectionDescription}>Toutes les préférences sont réunies ici et s’appliquent immédiatement.</Text>
+
+        <Text style={styles.subsectionTitle}>Langue</Text>
         <View style={styles.optionRow}>
           {languageOptions.map((option) => (
             <ChoiceCard
@@ -70,11 +74,8 @@ export default function SettingsScreen({
             />
           ))}
         </View>
-      </View>
 
-      <View style={styles.section}>
-        <SectionHeading icon="contrast-outline" title="Thème" />
-        <Text style={styles.sectionDescription}>Choisissez le thème de votre application.</Text>
+        <Text style={styles.subsectionTitle}>Thème</Text>
         <View style={styles.themeRow}>
           {themeOptions.map((option) => {
             const selected = preferences.theme === option.value
@@ -93,11 +94,8 @@ export default function SettingsScreen({
             )
           })}
         </View>
-      </View>
 
-      <View style={styles.section}>
-        <SectionHeading icon="color-palette-outline" title="Couleur principale" />
-        <Text style={styles.sectionDescription}>Choisissez une couleur pour personnaliser l’application.</Text>
+        <Text style={styles.subsectionTitle}>Couleur principale</Text>
         <View style={styles.paletteRow}>
           {accentOptions.map((option) => {
             const selected = preferences.accent === option.value
@@ -153,6 +151,13 @@ export default function SettingsScreen({
         </Pressable>
       </View>
 
+      {onLogout ? (
+        <Pressable accessibilityRole="button" onPress={onLogout} style={styles.logoutButton}>
+          <Ionicons name="log-out-outline" size={20} color="#A22F22" />
+          <Text style={styles.logoutText}>Se déconnecter</Text>
+        </Pressable>
+      ) : null}
+
       {!ready ? <Text style={styles.loadingText}>Chargement des préférences…</Text> : null}
     </ScrollView>
   )
@@ -203,6 +208,7 @@ const styles = createThemedStyles(() => StyleSheet.create({
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   sectionTitle: { color: colors.ink, fontFamily: 'PlayfairDisplay_600SemiBold', fontSize: 19 },
   sectionDescription: { color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 11, lineHeight: 17 },
+  subsectionTitle: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, marginTop: 4 },
   optionRow: { flexDirection: 'row', gap: 10 },
   choiceCard: { flex: 1, minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderRadius: 14, borderWidth: 1, borderColor: colors.outlineSoft, backgroundColor: colors.white, paddingHorizontal: 14 },
   themeRow: { flexDirection: 'row', gap: 8 },
@@ -224,5 +230,7 @@ const styles = createThemedStyles(() => StyleSheet.create({
   linkDescription: { color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, lineHeight: 15 },
   legalLink: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.outlineSoft, paddingHorizontal: 4 },
   legalLinkText: { color: colors.ink, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 12 },
+  logoutButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 16, borderWidth: 1, borderColor: '#E6B8B2', backgroundColor: '#FFF7F5', paddingHorizontal: 16 },
+  logoutText: { color: '#A22F22', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12 },
   loadingText: { alignSelf: 'center', color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 11 },
 }))

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "180511837044",
+    "project_id": "wednora-e6e87",
+    "storage_bucket": "wednora-e6e87.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:180511837044:android:3746b6918fdf95f5153a21",
+        "android_client_info": {
+          "package_name": "com.discution.wednora"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQvsghBvb-bP9U9mdeo8D5PwNTcJaB9FM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

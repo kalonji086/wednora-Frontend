@@ -903,28 +903,8 @@ export default function InvitationBuilderScreen({
                   <View style={styles.templateGrid}>{newTemplates.map(renderTemplateCard)}</View>
                 </>
               ) : null}
-              <View style={styles.templateGrid}>
-                {regularTemplates.slice(templatePage * 6, templatePage * 6 + 6).map(renderTemplateCard)}
-              </View>
-              <View style={styles.pagination}>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={templatePage === 0}
-                  onPress={() => setTemplatePage((page) => page - 1)}
-                  style={[styles.pageButton, templatePage === 0 && styles.disabled]}
-                >
-                  <Text style={styles.secondaryText}>Précédent</Text>
-                </Pressable>
-                <Text style={styles.helper}>Page {templatePage + 1} sur {templatePageCount}</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={templatePage >= templatePageCount - 1}
-                  onPress={() => setTemplatePage((page) => page + 1)}
-                  style={[styles.pageButton, templatePage >= templatePageCount - 1 && styles.disabled]}
-                >
-                  <Text style={styles.secondaryText}>Suivant</Text>
-                </Pressable>
-              </View>
+              <View style={styles.templateGrid}>{regularTemplates.map(renderTemplateCard)}</View>
+              <Text style={styles.helper}>{regularTemplates.length} modèle(s) disponible(s)</Text>
             </>
           ) : null}
         </ScrollView>

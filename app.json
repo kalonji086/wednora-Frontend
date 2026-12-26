@@ -61,12 +61,20 @@
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-status-bar"
     ],
     "extra": {
       "eas": {
         "projectId": "498f618a-9cdb-4935-ab2a-e37bdc6e4dc3"
       }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/498f618a-9cdb-4935-ab2a-e37bdc6e4dc3"
     }
   }
 }

@@ -14,6 +14,14 @@ import { DatePickerField, TimePickerField } from '../components/DateTimeFields'
 import { apiRequest } from '../lib/api'
 import type { BeverageStock, GuestListEntry } from '../lib/types'
 
+type InvitationRecipientDraft = {
+  key: number
+  fullName: string
+  email: string
+  tableNumber: string
+  tableName: string
+}
+
 export default function GuestManagerScreen({
   weddingId,
   accessToken,
@@ -29,11 +37,21 @@ export default function GuestManagerScreen({
   const [movementQuantity, setMovementQuantity] = useState('')
   const [movementNote, setMovementNote] = useState('')
   const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({})
-  const [fullName, setFullName] = useState('')
-  const [email, setEmail] = useState('')
-  const [tableNumber, setTableNumber] = useState('')
-  const [tableName, setTableName] = useState('')
+  const recipientKey = useRef(0)
+  const createRecipientDraft = (): InvitationRecipientDraft => ({
+    key: recipientKey.current++,
+    fullName: '',
+    email: '',
+    tableNumber: '',
+    tableName: '',
+  })
+  const [recipients, setRecipients] = useState<InvitationRecipientDraft[]>(() => [createRecipientDraft()])
+  const [activeTab, setActiveTab] = useState<'guests' | 'beverages'>('guests')
+  const [invitationStep, setInvitationStep] = useState(0)
   const [newBeverage, setNewBeverage] = useState('')
+  const [newBeverageStock, setNewBeverageStock] = useState('')
+  const [newBeverageStep, setNewBeverageStep] = useState(0)
+  const [movementStep, setMovementStep] = useState(0)
   const [sendDate, setSendDate] = useState(getDefaultSchedule().date)
   const [sendTime, setSendTime] = useState(getDefaultSchedule().time)
   const [sendImmediately, setSendImmediately] = useState(false)
@@ -128,51 +146,54 @@ export default function GuestManagerScreen({
     setError('')
     setNotice('')
     try {
-      const parsedTable = tableNumber.trim() ? Number(tableNumber) : null
-      if (parsedTable !== null && (!Number.isSafeInteger(parsedTable) || parsedTable < 1)) {
-        throw new Error('Le numéro de table doit être un nombre positif.')
-      }
-      const emailAddress = email.trim().toLowerCase()
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddress)) {
-        throw new Error('Saisissez une adresse e-mail valide pour envoyer l’invitation.')
-      }
       if (!emailMessage.includes('{{code}}')) {
         throw new Error('Le message doit conserver le repère {{code}} pour transmettre le code unique.')
       }
       const scheduledAt = sendImmediately ? undefined : toIsoSchedule(sendDate, sendTime)
+      const normalizedRecipients = recipients.map((recipient) => {
+        const parsedTable = recipient.tableNumber.trim() ? Number(recipient.tableNumber) : null
+        if (!editingGuestId && parsedTable !== null && (!Number.isSafeInteger(parsedTable) || parsedTable < 1)) {
+          throw new Error(`Le numéro de table de ${recipient.fullName || 'chaque invité'} doit être un nombre positif.`)
+        }
+        const emailAddress = recipient.email.trim().toLowerCase()
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddress)) {
+          throw new Error(`Saisissez une adresse e-mail valide pour ${recipient.fullName || 'chaque invité'}.`)
+        }
+        return {
+          fullName: recipient.fullName.trim(),
+          email: emailAddress,
+          tableNumber: parsedTable,
+          tableName: recipient.tableName.trim(),
+        }
+      })
       const body = {
-        email: emailAddress,
         sendImmediately,
         ...(scheduledAt ? { scheduledAt } : {}),
         subject: emailSubject.trim(),
         textContent: emailMessage.trim(),
-        ...(!editingGuestId
-          ? {
-            fullName: fullName.trim(),
-            tableNumber: parsedTable,
-            tableName: tableName.trim(),
-          }
-          : {}),
       }
-      const path = editingGuestId
-        ? `/api/weddings/${weddingId}/guests/${editingGuestId}/invitation-email`
-        : `/api/weddings/${weddingId}/guests`
-
-      const result = await apiRequest<{ guest: GuestListEntry; message: string }>(
-        path,
-        {
-          method: editingGuestId ? 'PATCH' : 'POST',
-          token: accessToken,
-          body,
-        },
-      )
+      const result = editingGuestId
+        ? await apiRequest<{ guest: GuestListEntry; message: string }>(
+          `/api/weddings/${weddingId}/guests/${editingGuestId}/invitation-email`,
+          {
+            method: 'PATCH',
+            token: accessToken,
+            body: { ...body, email: normalizedRecipients[0].email },
+          },
+        )
+        : await apiRequest<{ guests: GuestListEntry[]; message: string }>(
+          `/api/weddings/${weddingId}/guests/invitations/bulk`,
+          {
+            method: 'POST',
+            token: accessToken,
+            body: { ...body, guests: normalizedRecipients },
+          },
+        )
       setNotice(result.message)
       setEditingGuestId('')
       setSendImmediately(false)
-      setFullName('')
-      setEmail('')
-      setTableNumber('')
-      setTableName('')
+      setRecipients([createRecipientDraft()])
+      setInvitationStep(0)
       setEmailSubject('Votre invitation au mariage de {{mariage}}')
       setEmailMessage(
         'Bonjour {{nom}},\n\nVous êtes invité(e) au mariage de {{mariage}}.\n\nOuvrez Wednora avec votre adresse e-mail et saisissez le code unique : {{code}}\n\nÀ bientôt !',
@@ -188,6 +209,53 @@ export default function GuestManagerScreen({
     }
   }
 
+  const updateRecipient = (key: number, field: keyof Omit<InvitationRecipientDraft, 'key'>, value: string) => {
+    setRecipients((current) => current.map((recipient) => (
+      recipient.key === key ? { ...recipient, [field]: value } : recipient
+    )))
+  }
+
+  const nextInvitationStep = () => {
+    setError('')
+    if (invitationStep === 0) {
+      if (recipients.length === 0 || recipients.length > 100) {
+        setError('Ajoutez entre 1 et 100 invités.')
+        return
+      }
+      const emails = new Set<string>()
+      for (const recipient of recipients) {
+        if (!editingGuestId && !recipient.fullName.trim()) {
+          setError('Saisissez le nom de chaque invité.')
+          return
+        }
+        const email = recipient.email.trim().toLowerCase()
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          setError(`Vérifiez l’adresse e-mail de ${recipient.fullName || 'chaque invité'}.`)
+          return
+        }
+        if (emails.has(email)) {
+          setError(`L’adresse ${email} apparaît plusieurs fois.`)
+          return
+        }
+        emails.add(email)
+        const tableNumber = recipient.tableNumber.trim() ? Number(recipient.tableNumber) : null
+        if (!editingGuestId && tableNumber !== null && (!Number.isSafeInteger(tableNumber) || tableNumber < 1)) {
+          setError(`Le numéro de table de ${recipient.fullName} doit être un nombre positif.`)
+          return
+        }
+      }
+    }
+    if (invitationStep === 1 && !sendImmediately) {
+      try {
+        toIsoSchedule(sendDate, sendTime)
+      } catch (scheduleError) {
+        setError(errorMessage(scheduleError))
+        return
+      }
+    }
+    setInvitationStep((step) => Math.min(step + 1, 2))
+  }
+
   const editGuestInvitation = (guest: GuestListEntry) => {
     const beginEdit = () => {
       const savedSchedule = guest.invitation_email_scheduled_at
@@ -198,10 +266,14 @@ export default function GuestManagerScreen({
         : null
       setEditingGuestId(guest.id)
       setSendImmediately(false)
-      setFullName(guest.full_name)
-      setEmail(guest.email ?? '')
-      setTableNumber(guest.table_number === null ? '' : String(guest.table_number))
-      setTableName(guest.table_name)
+      setRecipients([{
+        ...createRecipientDraft(),
+        fullName: guest.full_name,
+        email: guest.email ?? '',
+        tableNumber: guest.table_number === null ? '' : String(guest.table_number),
+        tableName: guest.table_name,
+      }])
+      setInvitationStep(0)
       setEmailSubject(guest.invitation_email_subject || 'Votre invitation au mariage de {{mariage}}')
       setEmailMessage(
         guest.invitation_email_text
@@ -233,10 +305,8 @@ export default function GuestManagerScreen({
   const cancelEdit = () => {
     setEditingGuestId('')
     setSendImmediately(false)
-    setFullName('')
-    setEmail('')
-    setTableNumber('')
-    setTableName('')
+    setRecipients([createRecipientDraft()])
+    setInvitationStep(0)
     setError('')
     const nextSchedule = getDefaultSchedule()
     setSendDate(nextSchedule.date)
@@ -389,6 +459,7 @@ export default function GuestManagerScreen({
       })
       setMovementQuantity('')
       setMovementNote('')
+      setMovementStep(0)
       setNotice('Mouvement de stock enregistré en temps réel.')
       await load()
     } catch (requestError) {
@@ -422,21 +493,46 @@ export default function GuestManagerScreen({
   }
 
   const addBeverage = async () => {
+    const stockQuantity = newBeverageStock.trim() ? Number(newBeverageStock) : 0
+    if (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0) {
+      setError('Saisissez une quantité de stock nulle ou positive.')
+      return
+    }
     setSaving(true)
     setError('')
     try {
       await apiRequest(`/api/weddings/${weddingId}/beverages`, {
         method: 'POST',
         token: accessToken,
-        body: { name: newBeverage.trim() },
+        body: { name: newBeverage.trim(), stockQuantity },
       })
       setNewBeverage('')
+      setNewBeverageStock('')
+      setNewBeverageStep(0)
       await load()
     } catch (requestError) {
       setError(errorMessage(requestError))
     } finally {
       setSaving(false)
     }
+  }
+
+  const continueBeverageSetup = () => {
+    setError('')
+    if (!newBeverage.trim()) {
+      setError('Saisissez le nom de la boisson.')
+      return
+    }
+    setNewBeverageStep(1)
+  }
+
+  const continueMovementSetup = () => {
+    setError('')
+    if (!movementOptionId) {
+      setError('Sélectionnez une boisson.')
+      return
+    }
+    setMovementStep(1)
   }
 
   return (
@@ -456,122 +552,233 @@ export default function GuestManagerScreen({
         </View>
       ) : null}
 
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>
-          {editingGuestId ? 'Reprogrammer l’invitation' : 'Nouvelle invitation par e-mail'}
-        </Text>
-        {!editingGuestId ? (
-          <>
-            <Text style={styles.label}>Nom complet</Text>
-            <TextInput
-              onChangeText={setFullName}
-              placeholder="Nom de l’invité"
-              placeholderTextColor={colors.outline}
-              style={styles.input}
-              value={fullName}
-            />
-            <Text style={styles.label}>Numéro de table</Text>
-            <TextInput
-              keyboardType="number-pad"
-              onChangeText={setTableNumber}
-              placeholder="Ex. 4"
-              placeholderTextColor={colors.outline}
-              style={styles.input}
-              value={tableNumber}
-            />
-            <Text style={styles.label}>Nom de la table</Text>
-            <TextInput
-              onChangeText={setTableName}
-              placeholder="Ex. Table des amis"
-              placeholderTextColor={colors.outline}
-              style={styles.input}
-              value={tableName}
-            />
-          </>
-        ) : (
-          <Text style={styles.small}>
-            {fullName}{tableNumber ? ` · Table ${tableNumber}` : ''}{tableName ? ` · ${tableName}` : ''}
-          </Text>
-        )}
-        <Text style={styles.label}>Adresse e-mail de l’invité</Text>
-        <TextInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="email-address"
-          onChangeText={setEmail}
-          placeholder="invite@exemple.com"
-          placeholderTextColor={colors.outline}
-          style={styles.input}
-          value={email}
-        />
-        <Text style={styles.label}>Moment de l’envoi</Text>
-        <View style={styles.sendModeRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: sendImmediately }}
-            onPress={() => setSendImmediately(true)}
-            style={[styles.sendMode, sendImmediately && styles.sendModeActive]}
-          >
-            <Text style={[styles.sendModeText, sendImmediately && styles.sendModeTextActive]}>Envoyer maintenant</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: !sendImmediately }}
-            onPress={() => setSendImmediately(false)}
-            style={[styles.sendMode, !sendImmediately && styles.sendModeActive]}
-          >
-            <Text style={[styles.sendModeText, !sendImmediately && styles.sendModeTextActive]}>Programmer</Text>
-          </Pressable>
+      <View style={styles.overviewRow}>
+        <View style={styles.overviewCard}>
+          <Text style={styles.overviewValue}>{guests.length}</Text>
+          <Text style={styles.overviewLabel}>Invités</Text>
         </View>
-        {!sendImmediately ? (
+        <View style={styles.overviewCard}>
+          <Text style={styles.overviewValue}>{beverages.length}</Text>
+          <Text style={styles.overviewLabel}>Boissons</Text>
+        </View>
+        <View style={styles.overviewCard}>
+          <Text style={styles.overviewValue}>{guests.filter((guest) => guest.invitation_email_status === 'sent').length}</Text>
+          <Text style={styles.overviewLabel}>Envoyées</Text>
+        </View>
+      </View>
+
+      <View style={styles.tabSwitch}>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'guests' }}
+          onPress={() => setActiveTab('guests')}
+          style={[styles.tabButton, activeTab === 'guests' && styles.tabButtonActive]}
+        >
+          <Text style={[styles.tabButtonText, activeTab === 'guests' && styles.tabButtonTextActive]}>Invités</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'beverages' }}
+          onPress={() => setActiveTab('beverages')}
+          style={[styles.tabButton, activeTab === 'beverages' && styles.tabButtonActive]}
+        >
+          <Text style={[styles.tabButtonText, activeTab === 'beverages' && styles.tabButtonTextActive]}>Boissons</Text>
+        </Pressable>
+      </View>
+
+      {activeTab === 'guests' ? (
+      <View style={styles.card}>
+        <View style={styles.wizardHeading}>
+          <View>
+            <Text style={styles.cardTitle}>{editingGuestId ? 'Reprogrammer l’invitation' : 'Inviter des proches'}</Text>
+            <Text style={styles.small}>{editingGuestId ? 'Modifiez le destinataire et les détails de l’envoi.' : `${recipients.length} destinataire(s) dans cet envoi`}</Text>
+          </View>
+          {!editingGuestId ? <Text style={styles.batchBadge}>Jusqu’à 100</Text> : null}
+        </View>
+        <StepIndicator
+          currentStep={invitationStep}
+          labels={['Invités', 'Envoi', 'Message']}
+        />
+
+        {invitationStep === 0 ? (
           <>
-            <Text style={styles.label}>Date d’envoi (heure locale)</Text>
-            <DatePickerField
-              minimumDate={formatDateInput(new Date())}
-              onChange={setSendDate}
-              value={sendDate}
-            />
-            <Text style={styles.label}>Heure d’envoi (heure locale, format 24 h)</Text>
-            <TimePickerField onChange={setSendTime} value={sendTime} />
+            {recipients.map((recipient, index) => (
+              <View key={recipient.key} style={styles.recipientCard}>
+                <View style={styles.recipientHeading}>
+                  <Text style={styles.label}>Invité {index + 1}</Text>
+                  {!editingGuestId && recipients.length > 1 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Retirer l’invité ${index + 1}`}
+                      onPress={() => setRecipients((current) => current.filter((item) => item.key !== recipient.key))}
+                    >
+                      <Text style={styles.removeRecipientText}>Retirer</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <TextInput
+                  editable={!editingGuestId}
+                  onChangeText={(value) => updateRecipient(recipient.key, 'fullName', value)}
+                  placeholder="Nom complet"
+                  placeholderTextColor={colors.outline}
+                  style={styles.input}
+                  value={recipient.fullName}
+                />
+                <TextInput
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  onChangeText={(value) => updateRecipient(recipient.key, 'email', value)}
+                  placeholder="Adresse e-mail"
+                  placeholderTextColor={colors.outline}
+                  style={styles.input}
+                  value={recipient.email}
+                />
+                {!editingGuestId ? (
+                  <View style={styles.recipientTableRow}>
+                    <TextInput
+                      keyboardType="number-pad"
+                      onChangeText={(value) => updateRecipient(recipient.key, 'tableNumber', value)}
+                      placeholder="N° table"
+                      placeholderTextColor={colors.outline}
+                      style={[styles.input, styles.tableNumberInput]}
+                      value={recipient.tableNumber}
+                    />
+                    <TextInput
+                      onChangeText={(value) => updateRecipient(recipient.key, 'tableName', value)}
+                      placeholder="Nom de table (facultatif)"
+                      placeholderTextColor={colors.outline}
+                      style={[styles.input, styles.tableNameInput]}
+                      value={recipient.tableName}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            ))}
+            {!editingGuestId ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={recipients.length >= 100}
+                onPress={() => setRecipients((current) => [...current, createRecipientDraft()])}
+                style={[styles.addRecipientButton, recipients.length >= 100 && styles.disabled]}
+              >
+                <Text style={styles.addRecipientText}>+ Ajouter un destinataire</Text>
+              </Pressable>
+            ) : null}
           </>
         ) : null}
-        <Text style={styles.label}>Sujet du courriel (modifiable)</Text>
-        <TextInput
-          onChangeText={setEmailSubject}
-          placeholder="Votre invitation au mariage de {{mariage}}"
-          placeholderTextColor={colors.outline}
-          style={styles.input}
-          value={emailSubject}
-        />
-        <Text style={styles.label}>Message du courriel (modifiable)</Text>
-        <TextInput
-          multiline
-          onChangeText={setEmailMessage}
-          placeholder="Bonjour {{nom}}… Code : {{code}}"
-          placeholderTextColor={colors.outline}
-          style={styles.messageInput}
-          textAlignVertical="top"
-          value={emailMessage}
-        />
-        <Text style={styles.small}>
-          Variables disponibles : {'{{nom}}'}, {'{{mariage}}'}, {'{{email}}'}, {'{{code}}'}.
-          Le code est unique, comporte 10 caractères et doit rester dans le message.
-        </Text>
-        <ActionButton
-          label={saving ? 'Envoi en cours…' : sendImmediately ? 'Envoyer l’invitation maintenant' : editingGuestId ? 'Enregistrer et reprogrammer' : 'Créer et programmer l’e-mail'}
-          onPress={createInvitation}
-          disabled={saving || !email.trim() || (!sendImmediately && (!sendDate.trim() || !sendTime.trim())) || (!editingGuestId && !fullName.trim())}
-        />
+
+        {invitationStep === 1 ? (
+          <>
+            <Text style={styles.label}>Quand envoyer les invitations ?</Text>
+            <View style={styles.sendModeRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: sendImmediately }}
+                onPress={() => setSendImmediately(true)}
+                style={[styles.sendMode, sendImmediately && styles.sendModeActive]}
+              >
+                <Text style={[styles.sendModeText, sendImmediately && styles.sendModeTextActive]}>Dès maintenant</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: !sendImmediately }}
+                onPress={() => setSendImmediately(false)}
+                style={[styles.sendMode, !sendImmediately && styles.sendModeActive]}
+              >
+                <Text style={[styles.sendModeText, !sendImmediately && styles.sendModeTextActive]}>Programmer</Text>
+              </Pressable>
+            </View>
+            {!sendImmediately ? (
+              <View style={styles.scheduleCard}>
+                <Text style={styles.label}>Date et heure communes à toute la liste</Text>
+                <DatePickerField
+                  minimumDate={formatDateInput(new Date())}
+                  onChange={setSendDate}
+                  value={sendDate}
+                />
+                <TimePickerField onChange={setSendTime} value={sendTime} />
+                <Text style={styles.small}>Les e-mails seront mis en file d’attente pour cette date et heure locales.</Text>
+              </View>
+            ) : (
+              <Text style={styles.small}>Les e-mails seront mis en file d’envoi dès validation et traités en arrière-plan.</Text>
+            )}
+          </>
+        ) : null}
+
+        {invitationStep === 2 ? (
+          <>
+            <View style={styles.reviewCard}>
+              <Text style={styles.label}>Récapitulatif · {recipients.length} destinataire(s)</Text>
+              {recipients.slice(0, 4).map((recipient) => (
+                <Text key={recipient.key} style={styles.small}>{recipient.fullName} · {recipient.email}</Text>
+              ))}
+              {recipients.length > 4 ? <Text style={styles.small}>et {recipients.length - 4} autre(s)…</Text> : null}
+              <Text style={styles.small}>
+                {sendImmediately ? 'Envoi dès maintenant' : `Envoi prévu le ${sendDate} à ${sendTime}`}
+              </Text>
+            </View>
+            <Text style={styles.label}>Sujet du courriel</Text>
+            <TextInput
+              onChangeText={setEmailSubject}
+              placeholder="Votre invitation au mariage de {{mariage}}"
+              placeholderTextColor={colors.outline}
+              style={styles.input}
+              value={emailSubject}
+            />
+            <Text style={styles.label}>Message personnalisé</Text>
+            <TextInput
+              multiline
+              onChangeText={setEmailMessage}
+              placeholder="Bonjour {{nom}}… Code : {{code}}"
+              placeholderTextColor={colors.outline}
+              style={styles.messageInput}
+              textAlignVertical="top"
+              value={emailMessage}
+            />
+            <Text style={styles.small}>
+              Variables disponibles : {'{{nom}}'}, {'{{mariage}}'}, {'{{email}}'}, {'{{code}}'}.
+              Le code unique doit rester dans le message.
+            </Text>
+          </>
+        ) : null}
+
+        <View style={styles.wizardActions}>
+          {invitationStep > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={saving}
+              onPress={() => setInvitationStep((step) => Math.max(0, step - 1))}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Retour</Text>
+            </Pressable>
+          ) : null}
+          {invitationStep < 2 ? (
+            <ActionButton label="Continuer" onPress={nextInvitationStep} disabled={saving} />
+          ) : (
+            <ActionButton
+              label={saving ? 'Envoi en cours…' : sendImmediately ? `Envoyer à ${recipients.length} personne(s)` : 'Programmer les invitations'}
+              onPress={() => void createInvitation()}
+              disabled={saving}
+            />
+          )}
+        </View>
         {editingGuestId ? (
           <Pressable accessibilityRole="button" disabled={saving} onPress={cancelEdit} style={styles.cancelButton}>
             <Text style={styles.cancelText}>Annuler</Text>
           </Pressable>
         ) : null}
       </View>
+      ) : null}
 
+      {activeTab === 'beverages' ? (
+      <>
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Stocks de boissons</Text>
-        <Text style={styles.small}>Les quantités réservées ne peuvent pas dépasser le stock.</Text>
+        <View>
+          <Text style={styles.sectionTitle}>Stocks de boissons</Text>
+          <Text style={styles.small}>Les quantités réservées ne peuvent pas dépasser le stock.</Text>
+        </View>
       </View>
       <View style={styles.card}>
         {loading ? (
@@ -608,73 +815,139 @@ export default function GuestManagerScreen({
         ) : (
           <Text style={styles.small}>Aucune boisson configurée.</Text>
         )}
-        <View style={styles.addBeverageRow}>
-          <TextInput
-            onChangeText={setNewBeverage}
-            placeholder="Ajouter une boisson"
-            placeholderTextColor={colors.outline}
-            style={[styles.input, styles.newBeverageInput]}
-            value={newBeverage}
-          />
-          <Pressable
-            accessibilityRole="button"
-            disabled={saving || !newBeverage.trim()}
-            onPress={addBeverage}
-            style={[styles.addButton, (!newBeverage.trim() || saving) && styles.disabled]}
-          >
-            <Text style={styles.saveStockText}>Ajouter</Text>
-          </Pressable>
+        <View style={styles.beverageWizard}>
+          <Text style={styles.cardTitle}>Ajouter une boisson</Text>
+          <StepIndicator currentStep={newBeverageStep} labels={['Boisson', 'Stock']} />
+          {newBeverageStep === 0 ? (
+            <TextInput
+              onChangeText={setNewBeverage}
+              placeholder="Nom de la boisson"
+              placeholderTextColor={colors.outline}
+              style={styles.input}
+              value={newBeverage}
+            />
+          ) : (
+            <>
+              <Text style={styles.small}>{newBeverage.trim()}</Text>
+              <Text style={styles.label}>Quantité initiale en stock</Text>
+              <TextInput
+                keyboardType="number-pad"
+                onChangeText={setNewBeverageStock}
+                placeholder="0"
+                placeholderTextColor={colors.outline}
+                style={styles.input}
+                value={newBeverageStock}
+              />
+            </>
+          )}
+          <View style={styles.wizardActions}>
+            {newBeverageStep > 0 ? (
+              <Pressable accessibilityRole="button" disabled={saving} onPress={() => setNewBeverageStep(0)} style={styles.secondaryButton}>
+                <Text style={styles.secondaryButtonText}>Retour</Text>
+              </Pressable>
+            ) : null}
+            {newBeverageStep === 0 ? (
+              <ActionButton label="Continuer" onPress={continueBeverageSetup} disabled={saving} />
+            ) : (
+              <ActionButton
+                label={saving ? 'Enregistrement…' : 'Créer la boisson'}
+                onPress={() => void addBeverage()}
+                disabled={saving}
+              />
+            )}
+          </View>
+          {newBeverageStep === 1 ? (
+            <Pressable accessibilityRole="button" disabled={saving} onPress={() => {
+              setNewBeverage('')
+              setNewBeverageStock('')
+              setNewBeverageStep(0)
+            }} style={styles.cancelButton}>
+              <Text style={styles.cancelText}>Annuler</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Entrée, sortie ou ajustement</Text>
-        <View style={styles.sendModeRow}>
-          {(['entry', 'exit', 'adjustment'] as const).map((type) => (
-            <Pressable
-              key={type}
-              accessibilityRole="button"
-              onPress={() => setMovementType(type)}
-              style={[styles.sendMode, movementType === type && styles.sendModeActive]}
-            >
-              <Text style={[styles.sendModeText, movementType === type && styles.sendModeTextActive]}>
-                {type === 'entry' ? 'Entrée' : type === 'exit' ? 'Sortie' : 'Ajuster'}
-              </Text>
+        <StepIndicator currentStep={movementStep} labels={['Mouvement', 'Quantité']} />
+        {movementStep === 0 ? (
+          <>
+            <View style={styles.sendModeRow}>
+              {(['entry', 'exit', 'adjustment'] as const).map((type) => (
+                <Pressable
+                  key={type}
+                  accessibilityRole="button"
+                  onPress={() => setMovementType(type)}
+                  style={[styles.sendMode, movementType === type && styles.sendModeActive]}
+                >
+                  <Text style={[styles.sendModeText, movementType === type && styles.sendModeTextActive]}>
+                    {type === 'entry' ? 'Entrée' : type === 'exit' ? 'Sortie' : 'Ajuster'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.label}>Choisir une boisson</Text>
+            <View style={styles.sendModeRow}>
+              {beverages.map((beverage) => (
+                <Pressable
+                  key={beverage.id}
+                  accessibilityRole="button"
+                  onPress={() => setMovementOptionId(beverage.id)}
+                  style={[styles.sendMode, movementOptionId === beverage.id && styles.sendModeActive]}
+                >
+                  <Text style={[styles.sendModeText, movementOptionId === beverage.id && styles.sendModeTextActive]}>
+                    {beverage.name}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        ) : (
+          <>
+            <Text style={styles.small}>
+              {beverages.find((beverage) => beverage.id === movementOptionId)?.name} · {movementType === 'entry' ? 'Entrée' : movementType === 'exit' ? 'Sortie' : 'Ajustement'}
+            </Text>
+            <TextInput
+              keyboardType="number-pad"
+              onChangeText={setMovementQuantity}
+              placeholder={movementType === 'adjustment' ? 'Nouveau stock total' : 'Quantité'}
+              style={styles.input}
+              value={movementQuantity}
+            />
+            <TextInput
+              onChangeText={setMovementNote}
+              placeholder="Note (achat, service, casse, livraison…)"
+              style={styles.input}
+              value={movementNote}
+            />
+          </>
+        )}
+        <View style={styles.wizardActions}>
+          {movementStep > 0 ? (
+            <Pressable accessibilityRole="button" disabled={saving} onPress={() => setMovementStep(0)} style={styles.secondaryButton}>
+              <Text style={styles.secondaryButtonText}>Retour</Text>
             </Pressable>
-          ))}
+          ) : null}
+          {movementStep === 0 ? (
+            <ActionButton label="Continuer" onPress={continueMovementSetup} disabled={saving || beverages.length === 0} />
+          ) : (
+            <ActionButton
+              label={saving ? 'Enregistrement…' : 'Confirmer le mouvement'}
+              onPress={() => void recordStockMovement()}
+              disabled={saving}
+            />
+          )}
         </View>
-        <View style={styles.sendModeRow}>
-          {beverages.map((beverage) => (
-            <Pressable
-              key={beverage.id}
-              accessibilityRole="button"
-              onPress={() => setMovementOptionId(beverage.id)}
-              style={[styles.sendMode, movementOptionId === beverage.id && styles.sendModeActive]}
-            >
-              <Text style={[styles.sendModeText, movementOptionId === beverage.id && styles.sendModeTextActive]}>
-                {beverage.name}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        <TextInput
-          keyboardType="number-pad"
-          onChangeText={setMovementQuantity}
-          placeholder={movementType === 'adjustment' ? 'Nouveau stock total' : 'Quantité'}
-          style={styles.input}
-          value={movementQuantity}
-        />
-        <TextInput
-          onChangeText={setMovementNote}
-          placeholder="Note (achat, service, casse, livraison…)"
-          style={styles.input}
-          value={movementNote}
-        />
-        <ActionButton
-          label={saving ? 'Enregistrement…' : 'Enregistrer le mouvement'}
-          onPress={recordStockMovement}
-          disabled={saving}
-        />
+        {movementStep > 0 ? (
+          <Pressable accessibilityRole="button" disabled={saving} onPress={() => {
+            setMovementStep(0)
+            setMovementQuantity('')
+            setMovementNote('')
+          }} style={styles.cancelButton}>
+            <Text style={styles.cancelText}>Annuler</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <View style={styles.card}>
@@ -698,6 +971,11 @@ export default function GuestManagerScreen({
         )) : <Text style={styles.small}>Aucun mouvement enregistré.</Text>}
       </View>
 
+      </>
+      ) : null}
+
+      {activeTab === 'guests' ? (
+      <>
       <View style={styles.sectionHeader}>
         <View>
           <Text style={styles.sectionTitle}>Liste des invités</Text>
@@ -861,6 +1139,8 @@ export default function GuestManagerScreen({
       <Pressable accessibilityRole="button" onPress={() => void load()} style={styles.refreshButton}>
         <Text style={styles.refreshText}>Actualiser les données</Text>
       </Pressable>
+      </>
+      ) : null}
     </ScrollView>
   )
 }
@@ -883,6 +1163,27 @@ function ActionButton({
     >
       <Text style={styles.primaryButtonText}>{label}</Text>
     </Pressable>
+  )
+}
+
+function StepIndicator({ currentStep, labels }: { currentStep: number; labels: string[] }) {
+  return (
+    <View style={styles.stepIndicator}>
+      {labels.map((label, index) => {
+        const complete = index < currentStep
+        const active = index === currentStep
+        return (
+          <View key={label} style={styles.stepItem}>
+            <View style={[styles.stepNumber, (active || complete) && styles.stepNumberActive]}>
+              <Text style={[styles.stepNumberText, (active || complete) && styles.stepNumberTextActive]}>
+                {complete ? '✓' : index + 1}
+              </Text>
+            </View>
+            <Text style={[styles.stepLabel, active && styles.stepLabelActive]}>{label}</Text>
+          </View>
+        )
+      })}
+    </View>
   )
 }
 
@@ -936,7 +1237,40 @@ const styles = createThemedStyles(() => StyleSheet.create({
   eyebrow: { color: colors.primary, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10, letterSpacing: 1.4 },
   title: { color: colors.ink, fontFamily: 'PlayfairDisplay_600SemiBold', fontSize: 27 },
   body: { color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, lineHeight: 19 },
+  overviewRow: { flexDirection: 'row', gap: 9 },
+  overviewCard: { flex: 1, minHeight: 78, borderRadius: 18, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.outlineSoft, padding: 12, justifyContent: 'center', gap: 2 },
+  overviewValue: { color: colors.primary, fontFamily: 'PlayfairDisplay_600SemiBold', fontSize: 22 },
+  overviewLabel: { color: colors.muted, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 10 },
+  tabSwitch: { flexDirection: 'row', padding: 4, borderRadius: 22, backgroundColor: colors.surfaceHigh, gap: 4 },
+  tabButton: { flex: 1, minHeight: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  tabButtonActive: { backgroundColor: colors.white, shadowColor: colors.ink, shadowOpacity: 0.08, shadowRadius: 6, elevation: 2 },
+  tabButtonText: { color: colors.muted, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12 },
+  tabButtonTextActive: { color: colors.primary },
   card: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.outlineSoft, padding: 16, gap: 12 },
+  wizardHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  batchBadge: { overflow: 'hidden', borderRadius: 14, backgroundColor: colors.sageLight, color: colors.sage, paddingHorizontal: 10, paddingVertical: 7, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10 },
+  stepIndicator: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, paddingVertical: 6 },
+  stepItem: { flex: 1, alignItems: 'center', gap: 5 },
+  stepNumber: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.outlineSoft, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  stepNumberActive: { borderColor: colors.primary, backgroundColor: colors.primary },
+  stepNumberText: { color: colors.muted, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10 },
+  stepNumberTextActive: { color: colors.white },
+  stepLabel: { color: colors.muted, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 10 },
+  stepLabelActive: { color: colors.primary, fontFamily: 'PlusJakartaSans_600SemiBold' },
+  recipientCard: { borderRadius: 17, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.outlineSoft, padding: 12, gap: 9 },
+  recipientHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  removeRecipientText: { color: '#A22F22', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11 },
+  recipientTableRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tableNumberInput: { flex: 0.7, minWidth: 85 },
+  tableNameInput: { flex: 1.3, minWidth: 150 },
+  addRecipientButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 15, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary },
+  addRecipientText: { color: colors.primary, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12 },
+  scheduleCard: { backgroundColor: colors.surface, borderRadius: 16, padding: 12, gap: 10 },
+  reviewCard: { backgroundColor: colors.sageLight, borderRadius: 16, padding: 14, gap: 5 },
+  wizardActions: { gap: 8, alignItems: 'stretch' },
+  secondaryButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 23, backgroundColor: colors.surfaceHigh, paddingHorizontal: 16 },
+  secondaryButtonText: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12 },
+  beverageWizard: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.outlineSoft, paddingTop: 12, gap: 10 },
   noticeCard: { backgroundColor: colors.sageLight, borderRadius: 16, padding: 14 },
   noticeText: { color: colors.sage, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 12, lineHeight: 18 },
   cardTitle: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 14 },
@@ -959,9 +1293,6 @@ const styles = createThemedStyles(() => StyleSheet.create({
   stockInput: { width: 62, height: 44, borderRadius: 14, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.outlineSoft, color: colors.ink, textAlign: 'center', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13 },
   saveStock: { minWidth: 44, height: 44, borderRadius: 22, backgroundColor: colors.sage, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   saveStockText: { color: colors.white, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11 },
-  addBeverageRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 4 },
-  newBeverageInput: { flex: 1, minWidth: 150 },
-  addButton: { backgroundColor: colors.primary, borderRadius: 22, minHeight: 48, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.45 },
   guestRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, paddingVertical: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.outlineSoft },
   profileEditor: { width: '100%', gap: 9, backgroundColor: colors.surface, borderRadius: 16, padding: 12 },

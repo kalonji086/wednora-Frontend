@@ -32,14 +32,12 @@ export default function DashboardScreen({
   welcomeEmailStatus,
   onNavigate,
   onStudioTab,
-  onLogout,
 }: {
   wedding: WeddingSummary
   accessToken: string
   welcomeEmailStatus: 'sent' | 'failed' | 'unknown' | null
   onNavigate: (screen: DashboardRoute) => void
   onStudioTab: (tab: StudioTab) => void
-  onLogout: () => void
 }) {
   const [budget, setBudget] = useState<WeddingBudget | null>(null)
   const [guests, setGuests] = useState<GuestListEntry[]>([])
@@ -311,48 +309,6 @@ export default function DashboardScreen({
               ]}
             />
 
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Continuer l’organisation</Text>
-            </View>
-            <ActionCard
-              icon="people-outline"
-              title="Invités & invitations"
-              detail="Gérez les réponses, les tables et les boissons."
-              onPress={() => onNavigate('guests')}
-            />
-            <ActionCard
-              icon="mail-open-outline"
-              title="Créer un faire-part"
-              detail="Choisissez un modèle, ajoutez vos invités et préparez l’envoi."
-              onPress={() => onNavigate('invitation-builder')}
-            />
-            <ActionCard
-              icon="briefcase-outline"
-              title="Trouver un prestataire"
-              detail="Comparez les services disponibles et ajoutez vos demandes au budget."
-              onPress={() => onNavigate('services')}
-            />
-            <ActionCard
-              icon="card-outline"
-              title="Budget & prestataires"
-              detail="Suivez les dépenses et les paiements."
-              onPress={() => onNavigate('budget')}
-            />
-            <ActionCard
-              icon="color-palette-outline"
-              title="Studio de faire-part"
-              detail="Personnalisez votre modèle de mariage."
-              onPress={() => {
-                onStudioTab('editor')
-                onNavigate('studio')
-              }}
-            />
-            <ActionCard
-              icon="people-circle-outline"
-              title="Co-organisation"
-              detail="Invitez votre épouse, déléguez des tâches et échangez avec les invités."
-              onPress={() => onNavigate('collaboration')}
-            />
             <DonutModuleChart
               title="Réponses RSVP en temps réel"
               detail="Suivi actualisé automatiquement"
@@ -366,12 +322,6 @@ export default function DashboardScreen({
                 { label: 'En attente', value: pending, color: '#D89720' },
                 { label: 'Déclinées', value: declined, color: '#D85D73' },
               ]}
-            />
-            <ActionCard
-              icon="help-circle-outline"
-              title="Centre d’aide"
-              detail="Consultez la FAQ ou contactez l’équipe Wednora."
-              onPress={() => onNavigate('support')}
             />
           </>
         )}
@@ -419,10 +369,7 @@ export default function DashboardScreen({
           <DrawerAction icon="mail-open-outline" label="Créer un faire-part" onPress={() => navigateFromDrawer('invitation-builder')} />
           <DrawerAction icon="color-palette-outline" label="Studio de faire-part" onPress={() => navigateFromDrawer('studio', 'editor')} />
           <DrawerAction icon="people-circle-outline" label="Co-organisation" onPress={() => navigateFromDrawer('collaboration')} />
-          <DrawerAction icon="help-circle-outline" label="Centre d’aide" onPress={() => navigateFromDrawer('support')} />
           <DrawerAction icon="settings-outline" label="Paramètres" onPress={() => navigateFromDrawer('settings')} />
-          <View style={styles.drawerDivider} />
-          <DrawerAction icon="log-out-outline" label="Se déconnecter" onPress={onLogout} />
         </Animated.View>
       </Animated.View>
     </View>
