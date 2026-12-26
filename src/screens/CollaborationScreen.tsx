@@ -814,6 +814,13 @@ export function ChatPanel({
   const [error, setError] = useState('')
   const [replyTo, setReplyTo] = useState<WeddingChatMessage['replyTo']>(null)
   const [stickerTrayOpen, setStickerTrayOpen] = useState(false)
+  const [communities, setCommunities] = useState<Array<{id:string,name:string}>>([])
+  const [chatGroups, setChatGroups] = useState<Array<{id:string;community_id:string|null;parent_group_id:string|null;name:string}>>([])
+  const [chatMembers, setChatMembers] = useState<Array<{group_id:string;guest_id:string;role:string;can_reply:boolean}>>([])
+  const [guests, setGuests] = useState<Array<{id:string;fullName:string;email:string|null}>>([])
+  const [selectedGroupId, setSelectedGroupId] = useState('')
+  const [communityName, setCommunityName] = useState('')
+  const [groupName, setGroupName] = useState('')
   const inFlight = useRef(false)
   const insets = useSafeAreaInsets()
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
@@ -825,7 +832,7 @@ export function ChatPanel({
     if (!silent) setLoading(true)
     try {
       const result = await apiRequest<{ messages: WeddingChatMessage[] }>(
-        `/api/weddings/${weddingId}/messages`,
+        `/api/weddings/${weddingId}/messages${selectedGroupId ? `?groupId=${encodeURIComponent(selectedGroupId)}` : ''}`,
         { token: accessToken },
       )
       setMessages((current) => {
@@ -853,13 +860,79 @@ export function ChatPanel({
       inFlight.current = false
       if (!silent) setLoading(false)
     }
-  }, [accessToken, weddingId])
+  }, [accessToken, selectedGroupId, weddingId])
 
   useEffect(() => {
     void load()
     const interval = setInterval(() => void load(true), 2_500)
     return () => clearInterval(interval)
   }, [load])
+
+  const loadChatGroups = useCallback(async () => {
+    try {
+      const [groupsResult, guestsResult] = await Promise.all([
+        apiRequest<{ communities:Array<{id:string;name:string}>; groups:Array<{id:string;community_id:string|null;parent_group_id:string|null;name:string}>; members:Array<{group_id:string;guest_id:string;role:string;can_reply:boolean}> }>(`/api/weddings/${weddingId}/chat/groups`, { token: accessToken }),
+        senderType === 'couple'
+          ? apiRequest<{ guests:Array<{id:string;full_name:string;email:string|null}> }>(`/api/weddings/${weddingId}/guests`, { token: accessToken })
+          : Promise.resolve({ guests: [] } as { guests:Array<{id:string;full_name:string;email:string|null}> }),
+      ])
+      setCommunities(groupsResult.communities)
+      setChatGroups(groupsResult.groups)
+      setChatMembers(groupsResult.members)
+      setGuests(guestsResult.guests.map((guest) => ({ id: guest.id, fullName: guest.full_name, email: guest.email })))
+      setSelectedGroupId((current) => current || groupsResult.groups[0]?.id || '')
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    }
+  }, [accessToken, senderType, weddingId])
+
+  useEffect(() => {
+    void loadChatGroups()
+  }, [loadChatGroups])
+
+  const createCommunity = async () => {
+    if (!communityName.trim()) return
+    await apiRequest(`/api/weddings/${weddingId}/chat/communities`, {
+      method: 'POST', token: accessToken, body: { name: communityName.trim() },
+    })
+    setCommunityName('')
+    await loadChatGroups()
+  }
+
+  const createGroup = async () => {
+    if (!groupName.trim()) return
+    const communityId = communities[0]?.id
+    await apiRequest(`/api/weddings/${weddingId}/chat/groups`, {
+      method: 'POST', token: accessToken, body: { name: groupName.trim(), communityId },
+    })
+    setGroupName('')
+    await loadChatGroups()
+  }
+
+  const addGuestToGroup = async (guestId: string, role = 'member') => {
+    if (!selectedGroupId) return
+    await apiRequest(`/api/weddings/${weddingId}/chat/groups/${selectedGroupId}/members`, {
+      method: 'POST', token: accessToken, body: { guestId, role, canReply: role !== 'read_only' },
+    })
+    await loadChatGroups()
+  }
+
+  const deleteSelectedGroup = async () => {
+    if (!selectedGroupId) return
+    await apiRequest(`/api/weddings/${weddingId}/chat/groups/${selectedGroupId}`, {
+      method: 'DELETE', token: accessToken,
+    })
+    setSelectedGroupId('')
+    await loadChatGroups()
+  }
+
+  const removeGuestFromGroup = async (guestId: string) => {
+    if (!selectedGroupId) return
+    await apiRequest(`/api/weddings/${weddingId}/chat/groups/${selectedGroupId}/members/${guestId}`, {
+      method: 'DELETE', token: accessToken,
+    })
+    await loadChatGroups()
+  }
 
   const send = () => {
     const body = draft.trim()
@@ -886,7 +959,7 @@ export function ChatPanel({
 
     void apiRequest<{ message: WeddingChatMessage }>(
       `/api/weddings/${weddingId}/messages`,
-      { method: 'POST', token: accessToken, body: { body, replyToMessageId: replyTo?.id } },
+      { method: 'POST', token: accessToken, body: { body, replyToMessageId: replyTo?.id, groupId: selectedGroupId || undefined } },
     ).then(({ message }) => {
       setMessages((current) => current.map((item) => item.id === optimisticId ? message : item))
       setReplyTo(null)
@@ -919,7 +992,7 @@ export function ChatPanel({
     setMessages((current) => [...current, optimisticMessage].slice(-100))
     void apiRequest<{ message: WeddingChatMessage }>(
       `/api/weddings/${weddingId}/messages`,
-      { method: 'POST', token: accessToken, body: { body: stickerKey, stickerKey, replyToMessageId: replyTo?.id } },
+      { method: 'POST', token: accessToken, body: { body: stickerKey, stickerKey, replyToMessageId: replyTo?.id, groupId: selectedGroupId || undefined } },
     ).then(({ message }) => {
       setMessages((current) => current.map((item) => item.id === optimisticId ? message : item))
       setReplyTo(null)
@@ -1001,7 +1074,7 @@ export function ChatPanel({
         audioFile,
         'audio/mp4',
         accessToken,
-        { 'X-Audio-Duration-Ms': String(durationMs) },
+        { 'X-Audio-Duration-Ms': String(durationMs), 'X-Chat-Group-Id': selectedGroupId },
       )
       setMessages((current) => current.map((item) => item.id === optimisticId ? result.message : item))
     } catch (requestError) {
@@ -1045,6 +1118,69 @@ export function ChatPanel({
           <Text style={styles.whatsappPresence}>en ligne</Text>
         </View>
       </View>
+      {chatGroups.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.groupTabs}>
+          {chatGroups.map((group) => (
+            <Pressable
+              key={group.id}
+              accessibilityRole="button"
+              onPress={() => setSelectedGroupId(group.id)}
+              style={[styles.groupTab, selectedGroupId === group.id && styles.groupTabActive]}
+            >
+              <Text style={[styles.groupTabText, selectedGroupId === group.id && styles.groupTabTextActive]}>{group.name}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
+      {senderType === 'couple' ? (
+        <View style={styles.groupAdminPanel}>
+          <View style={styles.groupCreateRow}>
+            <TextInput value={communityName} onChangeText={setCommunityName} placeholder="Nouvelle communauté" style={[styles.input, styles.groupCreateInput]} />
+            <Pressable accessibilityRole="button" onPress={() => void createCommunity()} style={styles.groupCreateButton}>
+              <Text style={styles.groupCreateButtonText}>Créer</Text>
+            </Pressable>
+          </View>
+          <View style={styles.groupCreateRow}>
+            <TextInput value={groupName} onChangeText={setGroupName} placeholder="Nouveau groupe" style={[styles.input, styles.groupCreateInput]} />
+            <Pressable accessibilityRole="button" onPress={() => void createGroup()} style={styles.groupCreateButton}>
+              <Text style={styles.groupCreateButtonText}>Créer</Text>
+            </Pressable>
+          </View>
+          {selectedGroupId && guests.length ? (
+            <ScrollView horizontal contentContainerStyle={styles.memberPicker}>
+              {guests.map((guest) => (
+                <View key={guest.id} style={styles.memberRoleActions}>
+                  <Text style={styles.memberChipText}>{guest.fullName}</Text>
+                  <Pressable accessibilityRole="button" onPress={() => void addGuestToGroup(guest.id, 'member')} style={styles.memberChip}>
+                    <Text style={styles.memberChipText}>Répondre</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => void addGuestToGroup(guest.id, 'read_only')} style={styles.memberChip}>
+                    <Text style={styles.memberChipText}>Lecture seule</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => void addGuestToGroup(guest.id, 'moderator')} style={styles.memberChip}>
+                    <Text style={styles.memberChipText}>Modérateur</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </ScrollView>
+          ) : null}
+          {selectedGroupId ? (
+            <View style={styles.groupManagementActions}>
+              <Pressable accessibilityRole="button" onPress={() => void deleteSelectedGroup()} style={styles.deleteGroupButton}>
+                <Text style={styles.deleteGroupButtonText}>Supprimer le groupe</Text>
+              </Pressable>
+              {chatMembers.filter((member) => member.group_id === selectedGroupId).map((member) => {
+                const guest = guests.find((item) => item.id === member.guest_id)
+                return guest ? (
+                  <Pressable key={member.guest_id} accessibilityRole="button" onPress={() => void removeGuestFromGroup(member.guest_id)} style={styles.removeMemberButton}>
+                    <Text style={styles.removeMemberText}>Retirer {guest.fullName}</Text>
+                  </Pressable>
+                ) : null
+              })}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       <ScrollView
         style={styles.whatsappMessages}
@@ -1376,6 +1512,25 @@ const styles = createThemedStyles(() => StyleSheet.create({
   whatsappAvatar: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: '#128C7E' },
   whatsappContactName: { color: colors.white, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 14 },
   whatsappPresence: { color: '#DCE8E6', fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10 },
+  groupTabs: { gap: 7, backgroundColor: '#F7F2ED', paddingHorizontal: 8, paddingVertical: 7 },
+  groupTab: { minHeight: 32, borderRadius: 16, borderWidth: 1, borderColor: '#D7D0C8', backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  groupTabActive: { borderColor: '#128C7E', backgroundColor: '#128C7E' },
+  groupTabText: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10 },
+  groupTabTextActive: { color: colors.white },
+  groupAdminPanel: { gap: 7, backgroundColor: '#F7F2ED', padding: 8 },
+  groupCreateRow: { flexDirection: 'row', gap: 7 },
+  groupCreateInput: { flex: 1, minHeight: 40, backgroundColor: colors.white },
+  groupCreateButton: { minWidth: 58, minHeight: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#128C7E' },
+  groupCreateButtonText: { color: colors.white, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10 },
+  memberPicker: { gap: 7 },
+  memberRoleActions: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 3 },
+  memberChip: { minHeight: 32, borderRadius: 16, backgroundColor: colors.white, borderWidth: 1, borderColor: '#D7D0C8', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  memberChipText: { color: '#128C7E', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9 },
+  groupManagementActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  deleteGroupButton: { minHeight: 32, borderRadius: 16, backgroundColor: '#FCE8E5', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  deleteGroupButtonText: { color: '#A22F22', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9 },
+  removeMemberButton: { minHeight: 32, borderRadius: 16, backgroundColor: colors.white, borderWidth: 1, borderColor: '#E6B8B2', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  removeMemberText: { color: '#A22F22', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9 },
   whatsappMessages: { flex: 1 },
   whatsappMessagesContent: { flexGrow: 1, paddingHorizontal: 10, paddingVertical: 12, gap: 5 },
   whatsappBubble: { maxWidth: '82%', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 6, marginBottom: 3, gap: 3 },
