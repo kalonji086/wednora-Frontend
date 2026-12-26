@@ -515,12 +515,10 @@ export function CoupleCollaborationScreen({
           textAlignVertical="top"
           value={taskDescription}
         />
-        <TextInput
-          onChangeText={setTaskDueDate}
-          placeholder="Date limite (AAAA-MM-JJ, facultative)"
-          placeholderTextColor={colors.outline}
-          style={styles.input}
+        <DatePickerField
           value={taskDueDate}
+          onChange={setTaskDueDate}
+          placeholder="Date limite (facultative)"
         />
         <Text style={styles.helper}>Attribuer à</Text>
         <View style={styles.moduleList}>
