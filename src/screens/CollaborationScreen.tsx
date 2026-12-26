@@ -1005,8 +1005,6 @@ export function ChatPanel({
           <Text style={styles.whatsappContactName}>Mariage</Text>
           <Text style={styles.whatsappPresence}>en ligne</Text>
         </View>
-        <Ionicons name="videocam-outline" size={21} color="#FFFFFF" />
-        <Ionicons name="call-outline" size={20} color="#FFFFFF" />
       </View>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       <ScrollView
@@ -1073,15 +1071,11 @@ export function ChatPanel({
             style={styles.whatsappInput}
             value={draft}
           />
-          <Pressable accessibilityLabel="Enregistrer un message vocal" accessibilityRole="button" onPress={() => void startRecording()} style={styles.whatsappMicButton}>
-            <Ionicons name="mic-outline" size={20} color={colors.primary} />
-          </Pressable>
           <Pressable
-            accessibilityLabel="Envoyer le message"
+            accessibilityLabel={draft.trim() ? 'Envoyer le message' : 'Enregistrer un message vocal'}
             accessibilityRole="button"
-            disabled={!draft.trim()}
-            onPress={send}
-            style={[styles.whatsappSendButton, !draft.trim() && styles.disabled]}
+            onPress={draft.trim() ? send : () => void startRecording()}
+            style={styles.whatsappSendButton}
           >
             <Ionicons name={draft.trim() ? 'send' : 'mic'} size={17} color={colors.white} />
           </Pressable>
@@ -1318,7 +1312,6 @@ const styles = createThemedStyles(() => StyleSheet.create({
   whatsappEmpty: { alignSelf: 'center', marginTop: 24, borderRadius: 8, backgroundColor: '#FFF5C4', color: '#5E5740', fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, paddingHorizontal: 10, paddingVertical: 7 },
   whatsappComposer: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingHorizontal: 7, paddingVertical: 6 },
   whatsappInput: { flex: 1, minHeight: 42, maxHeight: 100, borderRadius: 21, backgroundColor: colors.white, paddingHorizontal: 14, paddingVertical: 10, color: colors.ink, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 13 },
-  whatsappMicButton: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white },
   whatsappSendButton: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: '#128C7E' },
   chatHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   chatHeadingIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: colors.roseLight },
