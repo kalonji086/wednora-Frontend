@@ -69,7 +69,13 @@ export type WeddingChatMessage = {
   isMine: boolean;
   body: string;
   createdAt: string;
-  type: 'text' | 'voice';
+  type: 'text' | 'voice' | 'sticker';
+  stickerKey: string | null;
+  replyTo: {
+    id: string;
+    senderName: string;
+    body: string;
+  } | null;
   audioDurationSeconds: number | null;
   audioUrl: string | null;
   audioUrlExpiresAt: number | null;

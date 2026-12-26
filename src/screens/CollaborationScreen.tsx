@@ -812,6 +812,8 @@ export function ChatPanel({
   const [recordedUri, setRecordedUri] = useState<string | null>(null)
   const [recordedDurationMs, setRecordedDurationMs] = useState(0)
   const [error, setError] = useState('')
+  const [replyTo, setReplyTo] = useState<WeddingChatMessage['replyTo']>(null)
+  const [stickerTrayOpen, setStickerTrayOpen] = useState(false)
   const inFlight = useRef(false)
   const insets = useSafeAreaInsets()
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
@@ -873,6 +875,8 @@ export function ChatPanel({
       body,
       createdAt: new Date().toISOString(),
       type: 'text',
+      stickerKey: null,
+      replyTo,
       audioDurationSeconds: null,
       audioUrl: null,
       audioUrlExpiresAt: null,
@@ -882,12 +886,45 @@ export function ChatPanel({
 
     void apiRequest<{ message: WeddingChatMessage }>(
       `/api/weddings/${weddingId}/messages`,
-      { method: 'POST', token: accessToken, body: { body } },
+      { method: 'POST', token: accessToken, body: { body, replyToMessageId: replyTo?.id } },
     ).then(({ message }) => {
       setMessages((current) => current.map((item) => item.id === optimisticId ? message : item))
+      setReplyTo(null)
     }).catch((requestError: unknown) => {
       setMessages((current) => current.filter((item) => item.id !== optimisticId))
       setDraft((current) => current || body)
+      setError(errorMessage(requestError))
+    })
+  }
+
+  const sendSticker = (stickerKey: string) => {
+    setStickerTrayOpen(false)
+    setError('')
+    const optimisticId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const optimisticMessage: WeddingChatMessage = {
+      id: optimisticId,
+      senderName: 'Vous',
+      senderType,
+      isMine: true,
+      body: stickerKey,
+      createdAt: new Date().toISOString(),
+      type: 'sticker',
+      stickerKey,
+      replyTo,
+      audioDurationSeconds: null,
+      audioUrl: null,
+      audioUrlExpiresAt: null,
+      deliveryStatus: 'sending',
+    }
+    setMessages((current) => [...current, optimisticMessage].slice(-100))
+    void apiRequest<{ message: WeddingChatMessage }>(
+      `/api/weddings/${weddingId}/messages`,
+      { method: 'POST', token: accessToken, body: { body: stickerKey, stickerKey, replyToMessageId: replyTo?.id } },
+    ).then(({ message }) => {
+      setMessages((current) => current.map((item) => item.id === optimisticId ? message : item))
+      setReplyTo(null)
+    }).catch((requestError: unknown) => {
+      setMessages((current) => current.filter((item) => item.id !== optimisticId))
       setError(errorMessage(requestError))
     })
   }
@@ -944,6 +981,8 @@ export function ChatPanel({
       body: 'Message vocal',
       createdAt: new Date().toISOString(),
       type: 'voice',
+      stickerKey: null,
+      replyTo,
       audioDurationSeconds: Math.ceil(recordedDurationMs / 1000),
       audioUrl: recordedUri,
       audioUrlExpiresAt: null,
@@ -1013,7 +1052,17 @@ export function ChatPanel({
         nestedScrollEnabled
       >
         {messages.map((message) => (
-          <View key={message.id} style={[styles.whatsappBubble, message.isMine ? styles.whatsappOwnBubble : styles.whatsappOtherBubble]}>
+          <Pressable
+            key={message.id}
+            onLongPress={() => setReplyTo(message.replyTo ? message.replyTo : { id: message.id, senderName: message.senderName, body: message.type === 'sticker' ? 'Sticker' : message.body })}
+            style={[styles.whatsappBubble, message.isMine ? styles.whatsappOwnBubble : styles.whatsappOtherBubble]}
+          >
+            {message.replyTo ? (
+              <View style={styles.replyQuote}>
+                <Text style={styles.replyQuoteName}>{message.replyTo.senderName}</Text>
+                <Text numberOfLines={2} style={styles.replyQuoteText}>{message.replyTo.body}</Text>
+              </View>
+            ) : null}
             <View style={styles.rowBetween}>
               {!message.isMine ? <Text style={styles.whatsappSender}>{message.senderName}</Text> : null}
               <View style={styles.messageActions}>
@@ -1032,11 +1081,13 @@ export function ChatPanel({
             </View>
             {message.type === 'voice' ? (
               <VoiceMessagePlayer message={message} isOwn={message.isMine} />
+            ) : message.type === 'sticker' ? (
+              <Text style={styles.stickerMessage}>{message.stickerKey}</Text>
             ) : (
               <Text style={styles.whatsappMessageBody}>{message.body}</Text>
             )}
             {message.deliveryStatus === 'sending' ? <Text style={styles.whatsappDelivery}>Envoi…</Text> : null}
-          </View>
+          </Pressable>
         ))}
         {loading && messages.length === 0 ? <ActivityIndicator color={colors.primary} /> : null}
         {!loading && messages.length === 0 ? <Text style={styles.whatsappEmpty}>Aucun message pour le moment.</Text> : null}
@@ -1060,7 +1111,31 @@ export function ChatPanel({
           </Pressable>
         </View>
       ) : (
+        <>
+        {replyTo ? (
+          <View style={styles.replyComposer}>
+            <View style={styles.flexOne}>
+              <Text style={styles.replyQuoteName}>Réponse à {replyTo.senderName}</Text>
+              <Text numberOfLines={1} style={styles.replyQuoteText}>{replyTo.body}</Text>
+            </View>
+            <Pressable accessibilityRole="button" onPress={() => setReplyTo(null)}>
+              <Ionicons name="close" size={18} color={colors.muted} />
+            </Pressable>
+          </View>
+        ) : null}
+        {stickerTrayOpen ? (
+          <View style={styles.stickerTray}>
+            {['😊', '❤️', '🎉', '🥂', '😂', '🙏', '💐', '😍'].map((sticker) => (
+              <Pressable key={sticker} accessibilityRole="button" onPress={() => sendSticker(sticker)} style={styles.stickerButton}>
+                <Text style={styles.stickerEmoji}>{sticker}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
         <View style={styles.whatsappComposer}>
+          <Pressable accessibilityRole="button" onPress={() => setStickerTrayOpen((open) => !open)} style={styles.whatsappStickerButton}>
+            <Ionicons name="happy-outline" size={21} color={colors.primary} />
+          </Pressable>
           <TextInput
             accessibilityLabel="Écrire un message"
             maxLength={2000}
@@ -1080,6 +1155,7 @@ export function ChatPanel({
             <Ionicons name={draft.trim() ? 'send' : 'mic'} size={17} color={colors.white} />
           </Pressable>
         </View>
+        </>
       )}
     </View>
   )
@@ -1311,8 +1387,17 @@ const styles = createThemedStyles(() => StyleSheet.create({
   whatsappDelivery: { alignSelf: 'flex-end', color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 8 },
   whatsappEmpty: { alignSelf: 'center', marginTop: 24, borderRadius: 8, backgroundColor: '#FFF5C4', color: '#5E5740', fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, paddingHorizontal: 10, paddingVertical: 7 },
   whatsappComposer: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingHorizontal: 7, paddingVertical: 6 },
+  whatsappStickerButton: { width: 38, height: 42, alignItems: 'center', justifyContent: 'center' },
   whatsappInput: { flex: 1, minHeight: 42, maxHeight: 100, borderRadius: 21, backgroundColor: colors.white, paddingHorizontal: 14, paddingVertical: 10, color: colors.ink, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 13 },
   whatsappSendButton: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: '#128C7E' },
+  stickerTray: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, backgroundColor: '#F7F2ED', paddingHorizontal: 12, paddingVertical: 10 },
+  stickerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: colors.white },
+  stickerEmoji: { fontSize: 28 },
+  stickerMessage: { fontSize: 42, lineHeight: 48 },
+  replyComposer: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F7F2ED', borderLeftWidth: 3, borderLeftColor: '#128C7E', paddingHorizontal: 12, paddingVertical: 7 },
+  replyQuote: { borderLeftWidth: 3, borderLeftColor: '#128C7E', backgroundColor: 'rgba(18,140,126,0.08)', paddingHorizontal: 7, paddingVertical: 4, borderRadius: 5 },
+  replyQuoteName: { color: '#128C7E', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9 },
+  replyQuoteText: { color: colors.muted, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 9 },
   chatHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   chatHeadingIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: colors.roseLight },
   chatLiveIndicator: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 12, backgroundColor: colors.sageLight },
