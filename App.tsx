@@ -4,6 +4,7 @@ import {
   AccessibilityInfo,
   Animated,
   Alert,
+  AppState,
   BackHandler,
   Image,
   Linking,
@@ -16,6 +17,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
+import * as Updates from 'expo-updates';
 import { LocalizedText as Text, LocalizedTextInput as TextInput } from './src/components/LocalizedText';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
@@ -1580,6 +1582,33 @@ async function unregisterAndroidPushToken(accessToken: string): Promise<void> {
 
 function AppContent() {
   useAppPreferences();
+  const otaCheckInProgress = useRef(false)
+
+  useEffect(() => {
+    if (__DEV__) return
+
+    const downloadAvailableUpdate = async () => {
+      if (otaCheckInProgress.current) return
+      otaCheckInProgress.current = true
+      try {
+        const update = await Updates.checkForUpdateAsync()
+        if (update.isAvailable) {
+          await Updates.fetchUpdateAsync()
+        }
+      } catch (error) {
+        console.warn('Impossible de vérifier ou télécharger une mise à jour OTA.', error)
+      } finally {
+        otaCheckInProgress.current = false
+      }
+    }
+
+    void downloadAvailableUpdate()
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void downloadAvailableUpdate()
+    })
+    return () => subscription.remove()
+  }, [])
+
   const [route, setRoute] = useState<AppRoute>('auth');
   const [studioTab, setStudioTab] = useState<StudioTab>('editor');
   const [authMode, setAuthMode] = useState<AuthMode>('login');
