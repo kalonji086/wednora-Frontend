@@ -553,7 +553,6 @@ export function CoupleCollaborationScreen({
         {data && data.tasks.length === 0 ? <Text style={styles.helper}>Aucune tâche attribuée pour le moment.</Text> : null}
       </View>
 
-      <ChatPanel weddingId={weddingId} accessToken={accessToken} />
     </ScrollView>
   )
 }
@@ -565,6 +564,7 @@ export function GuestCollaborationScreen({
   canEditSelectedModules,
   onPortalUpdate,
   onOpenModule,
+  onOpenChat,
   onOpenInvitation,
   onOpenSettings,
   onLogout,
@@ -575,6 +575,7 @@ export function GuestCollaborationScreen({
   canEditSelectedModules: boolean
   onPortalUpdate: (portal: InvitationPortal) => void
   onOpenModule: (module: 'guests' | 'budget' | 'studio' | 'invitation-builder' | 'checkin') => void
+  onOpenChat: () => void
   onOpenInvitation: () => void
   onOpenSettings: () => void
   onLogout: () => void
@@ -736,9 +737,6 @@ export function GuestCollaborationScreen({
           {!loading && tasks.length === 0 ? <Text style={styles.helper}>Aucune tâche ne vous est attribuée pour le moment.</Text> : null}
         </View>
       ) : null}
-      <View onLayout={(event) => { workspaceOffsets.current.chat = event.nativeEvent.layout.y }}>
-        <ChatPanel weddingId={weddingId} accessToken={accessToken} senderType="guest" />
-      </View>
       </ScrollView>
       {drawerOpen ? (
         <View style={styles.workspaceDrawerLayer}>
@@ -785,7 +783,10 @@ export function GuestCollaborationScreen({
                 onOpenModule('studio')
               }} />
             ) : null}
-            <WorkspaceDrawerAction icon="chatbubbles-outline" label="Messagerie" onPress={() => navigateTo('chat')} />
+            <WorkspaceDrawerAction icon="chatbubbles-outline" label="Messagerie" onPress={() => {
+              setDrawerOpen(false)
+              onOpenChat()
+            }} />
             <WorkspaceDrawerAction icon="settings-outline" label="Paramètres" onPress={() => {
               setDrawerOpen(false)
               onOpenSettings()
@@ -799,7 +800,7 @@ export function GuestCollaborationScreen({
   )
 }
 
-function ChatPanel({
+export function ChatPanel({
   weddingId,
   accessToken,
   senderType = 'couple',

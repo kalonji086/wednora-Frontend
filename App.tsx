@@ -44,7 +44,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import AuthScreen, { type AuthMode, type ProviderCategory } from './src/screens/AuthScreen';
 import BudgetManagerScreen from './src/screens/BudgetManagerScreen';
-import { CoupleCollaborationScreen, GuestCollaborationScreen } from './src/screens/CollaborationScreen';
+import { ChatPanel, CoupleCollaborationScreen, GuestCollaborationScreen } from './src/screens/CollaborationScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import InvitationBuilderScreen from './src/screens/InvitationBuilderScreen';
 import GuestManagerScreen from './src/screens/GuestManagerScreen';
@@ -85,7 +85,7 @@ Notifications.setNotificationHandler({
 import { getRuntimeLocale } from './src/i18n';
 import { colors, createThemedStyles } from './src/theme';
 
-type Screen = 'home' | 'budget' | 'guests' | 'services' | 'studio' | 'invitation-builder' | 'support' | 'collaboration' | 'checkin' | 'settings';
+type Screen = 'home' | 'budget' | 'guests' | 'services' | 'studio' | 'invitation-builder' | 'support' | 'collaboration' | 'chat' | 'checkin' | 'settings';
 type AppRoute = 'auth' | 'guest-rsvp' | 'guest-workspace' | 'legal' | 'setup' | 'provider' | Screen;
 type LegalRoute = LegalDocumentSlug | null;
 type StudioTab = 'editor' | 'assets' | 'published';
@@ -2346,6 +2346,7 @@ function AppContent() {
     }
     if (
       route === 'collaboration'
+      || route === 'chat'
       || route === 'checkin'
       || route === 'services'
       || route === 'invitation-builder'
@@ -2423,6 +2424,7 @@ function AppContent() {
             canEditSelectedModules={guestSession.portal.collaboration.canEditSelectedModules}
             onPortalUpdate={updateGuestPortal}
             onOpenModule={navigate}
+            onOpenChat={() => setRoute('chat')}
             onOpenInvitation={() => {
               setGuestError('');
               setRoute('guest-rsvp');
@@ -2500,6 +2502,22 @@ function AppContent() {
             weddingId={wedding.id}
             accessToken={organizerSession.access_token}
           />
+        </SafeAreaView>
+      ) : route === 'chat' && activeWeddingId && activeAccessToken ? (
+        <SafeAreaView style={styles.safeArea}>
+          <ThemeStatusBar />
+          <AdminHeader
+            title="Messagerie"
+            onBack={() => setRoute(guestOnly ? 'guest-workspace' : 'collaboration')}
+            onLogout={logoutCurrentSession}
+          />
+          <ScrollView contentContainerStyle={styles.adminContent}>
+            <ChatPanel
+              weddingId={activeWeddingId}
+              accessToken={activeAccessToken}
+              senderType={guestOnly ? 'guest' : 'couple'}
+            />
+          </ScrollView>
         </SafeAreaView>
       ) : route === 'services' && activeWedding && organizerSession ? (
         <SafeAreaView style={styles.safeArea}>

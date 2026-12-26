@@ -22,7 +22,7 @@ import { getRuntimeLocale } from '../i18n'
 import { useAppPreferences } from '../preferences/AppPreferencesContext'
 import { adminColors as colors, createThemedStyles } from '../theme'
 
-type DashboardRoute = 'home' | 'budget' | 'guests' | 'services' | 'studio' | 'invitation-builder' | 'support' | 'collaboration' | 'checkin' | 'settings'
+type DashboardRoute = 'home' | 'budget' | 'guests' | 'services' | 'studio' | 'invitation-builder' | 'support' | 'collaboration' | 'chat' | 'checkin' | 'settings'
 type StudioTab = 'editor' | 'assets' | 'published'
 type ChartSegment = { label: string; value: number; color: string }
 
@@ -369,6 +369,7 @@ export default function DashboardScreen({
           <DrawerAction icon="mail-open-outline" label="Créer un faire-part" onPress={() => navigateFromDrawer('invitation-builder')} />
           <DrawerAction icon="color-palette-outline" label="Studio de faire-part" onPress={() => navigateFromDrawer('studio', 'editor')} />
           <DrawerAction icon="people-circle-outline" label="Co-organisation" onPress={() => navigateFromDrawer('collaboration')} />
+          <DrawerAction icon="chatbubbles-outline" label="Messagerie" onPress={() => navigateFromDrawer('chat')} />
           <DrawerAction icon="settings-outline" label="Paramètres" onPress={() => navigateFromDrawer('settings')} />
         </Animated.View>
       </Animated.View>
