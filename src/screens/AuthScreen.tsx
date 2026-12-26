@@ -17,6 +17,8 @@ import { Ionicons } from '@expo/vector-icons'
 import { DatePickerField } from '../components/DateTimeFields'
 import ThemeStatusBar from '../components/ThemeStatusBar'
 import { adminColors as colors, createThemedStyles } from '../theme'
+import { apiRequest } from '../lib/api'
+import { supabase } from '../lib/supabase'
 
 export type AuthMode = 'login' | 'signup'
 export type ProviderCategory = 'hair_salon' | 'caterer' | 'vehicle_rental'
@@ -154,6 +156,17 @@ export default function AuthScreen({
   const [guestEmail, setGuestEmail] = useState('')
   const [guestCode, setGuestCode] = useState('')
   const [lockoutNow, setLockoutNow] = useState(Date.now())
+  const [passwordResetStep, setPasswordResetStep] = useState<0 | 1 | 2 | 3>(0)
+  const [passwordResetEmail, setPasswordResetEmail] = useState('')
+  const [passwordResetOtp, setPasswordResetOtp] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmedNewPassword, setConfirmedNewPassword] = useState('')
+  const [passwordResetLoading, setPasswordResetLoading] = useState(false)
+  const [passwordResetVerifying, setPasswordResetVerifying] = useState(false)
+  const [passwordResetError, setPasswordResetError] = useState('')
+  const [passwordResetNotice, setPasswordResetNotice] = useState('')
+  const [newPasswordVisible, setNewPasswordVisible] = useState(false)
+  const [confirmedPasswordVisible, setConfirmedPasswordVisible] = useState(false)
 
   useEffect(() => {
     if (guestError) setGuestCodeOpen(true)
@@ -235,6 +248,10 @@ export default function AuthScreen({
     setAcceptedPrivacy(false)
     setCountrySearch('')
     setPasswordVisible(false)
+    setPasswordResetStep(0)
+    setPasswordResetOtp('')
+    setPasswordResetError('')
+    setPasswordResetNotice('')
     onModeChange(nextMode)
   }
 
@@ -323,6 +340,183 @@ export default function AuthScreen({
       </Pressable>
     </View>
   )
+  const passwordResetInput = (
+    value: string,
+    onChangeText: (value: string) => void,
+    visible: boolean,
+    onToggleVisibility: () => void,
+    accessibilityLabel: string,
+  ) => (
+    <View style={styles.passwordInputContainer}>
+      <TextInput
+        accessibilityLabel={accessibilityLabel}
+        autoCapitalize="none"
+        autoComplete="new-password"
+        onChangeText={onChangeText}
+        placeholder="8 caractères minimum"
+        placeholderTextColor={colors.outline}
+        secureTextEntry={!visible}
+        style={styles.passwordInput}
+        value={value}
+      />
+      <Pressable
+        accessibilityLabel={visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+        accessibilityRole="button"
+        hitSlop={8}
+        onPress={onToggleVisibility}
+        style={styles.passwordToggle}
+      >
+        <Ionicons name={visible ? 'eye-off-outline' : 'eye-outline'} size={21} color={colors.muted} />
+      </Pressable>
+    </View>
+  )
+
+  const startPasswordReset = () => {
+    setPasswordResetEmail(email.trim().toLowerCase())
+    setPasswordResetOtp('')
+    setPasswordResetError('')
+    setPasswordResetNotice('')
+    setPasswordResetStep(1)
+    onModeChange('login')
+  }
+
+  const returnToLogin = async () => {
+    if (passwordResetStep === 3 && supabase) {
+      setPasswordResetLoading(true)
+      try {
+        const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
+        if (signOutError) {
+          console.error('Impossible de fermer la session de récupération du mot de passe.', signOutError)
+          setPasswordResetError('La session de récupération n’a pas pu être fermée. Réessayez.')
+          return
+        }
+      } catch (error) {
+        console.error('Impossible de fermer la session de récupération du mot de passe.', error)
+        setPasswordResetError('La session de récupération n’a pas pu être fermée. Réessayez.')
+        return
+      } finally {
+        setPasswordResetLoading(false)
+      }
+    }
+    setPasswordResetStep(0)
+    setPasswordResetOtp('')
+    setNewPassword('')
+    setConfirmedNewPassword('')
+    setPasswordResetError('')
+    setPasswordResetNotice('')
+    onModeChange('login')
+  }
+
+  const sendPasswordResetCode = async () => {
+    const normalizedEmail = passwordResetEmail.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setPasswordResetError('Saisissez une adresse e-mail valide.')
+      return
+    }
+    if (!supabase) {
+      setPasswordResetError('Le service de compte est momentanément indisponible.')
+      return
+    }
+    setPasswordResetLoading(true)
+    setPasswordResetError('')
+    setPasswordResetNotice('')
+    try {
+      await apiRequest<{ accepted: boolean }>('/api/auth/password-reset/request', {
+        method: 'POST',
+        body: { email: normalizedEmail },
+      })
+      setPasswordResetEmail(normalizedEmail)
+      setPasswordResetOtp('')
+      setPasswordResetStep(2)
+      setPasswordResetNotice('Si cette adresse correspond à un compte, un code de récupération a été envoyé.')
+    } catch (error) {
+      console.error('Impossible de demander un code de récupération.', error)
+      setPasswordResetError(
+        error instanceof Error
+          ? error.message
+          : 'La récupération du mot de passe est momentanément indisponible. Réessayez plus tard.',
+      )
+    } finally {
+      setPasswordResetLoading(false)
+    }
+  }
+
+  const verifyPasswordResetOtp = async (otp: string) => {
+    if (!supabase || passwordResetVerifying || !/^\d{8}$/.test(otp)) return
+    setPasswordResetVerifying(true)
+    setPasswordResetError('')
+    try {
+      const { data, error: verifyError } = await supabase.auth.verifyOtp({
+        email: passwordResetEmail,
+        token: otp,
+        type: 'recovery',
+      })
+      if (verifyError || !data.session) {
+        if (verifyError) console.error('Code de récupération invalide ou expiré.', verifyError)
+        setPasswordResetOtp('')
+        setPasswordResetError('Code invalide ou expiré. Vérifiez le code ou demandez-en un nouveau.')
+        return
+      }
+      setPasswordResetStep(3)
+      setPasswordResetNotice('')
+    } catch (error) {
+      console.error('Échec de la vérification du code de récupération.', error)
+      setPasswordResetOtp('')
+      setPasswordResetError('Impossible de vérifier le code. Vérifiez votre connexion et réessayez.')
+    } finally {
+      setPasswordResetVerifying(false)
+    }
+  }
+
+  const updatePassword = async () => {
+    if (newPassword.length < 8) {
+      setPasswordResetError('Le mot de passe doit contenir au moins 8 caractères.')
+      return
+    }
+    if (newPassword !== confirmedNewPassword) {
+      setPasswordResetError('Les deux mots de passe ne correspondent pas.')
+      return
+    }
+    if (!supabase) {
+      setPasswordResetError('Le service de compte est momentanément indisponible.')
+      return
+    }
+    setPasswordResetLoading(true)
+    setPasswordResetError('')
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword })
+      if (updateError) {
+        console.error('Impossible de mettre à jour le mot de passe.', updateError)
+        setPasswordResetError('Impossible de mettre à jour le mot de passe. Vérifiez le code et réessayez.')
+        return
+      }
+      const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
+      if (signOutError) {
+        console.error('Le mot de passe a été mis à jour, mais la session n’a pas pu être fermée.', signOutError)
+        setPasswordResetError('Mot de passe mis à jour, mais la session n’a pas pu être fermée. Réessayez de vous connecter.')
+        return
+      }
+      setPasswordResetStep(0)
+      setPasswordResetOtp('')
+      setNewPassword('')
+      setConfirmedNewPassword('')
+      setEmail(passwordResetEmail)
+      setPasswordResetNotice('Mot de passe mis à jour. Connectez-vous avec votre nouveau mot de passe.')
+      onModeChange('login')
+    } catch (error) {
+      console.error('Impossible de finaliser la récupération du mot de passe.', error)
+      setPasswordResetError('Impossible de mettre à jour le mot de passe. Réessayez.')
+    } finally {
+      setPasswordResetLoading(false)
+    }
+  }
+
+  const handlePasswordResetOtpChange = (value: string) => {
+    const otp = value.replace(/\D/g, '').slice(0, 8)
+    setPasswordResetOtp(otp)
+    setPasswordResetError('')
+    if (otp.length === 8) void verifyPasswordResetOtp(otp)
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -344,10 +538,12 @@ export default function AuthScreen({
             />
             <Text style={styles.eyebrow}>ATELIER NUPTIAL</Text>
             <Text style={styles.title}>
-              {mode === 'login' ? 'Connexion' : 'Inscription'}
+              {passwordResetStep > 0 ? 'Réinitialiser le mot de passe' : mode === 'login' ? 'Connexion' : 'Inscription'}
             </Text>
             <Text style={styles.subtitle}>
-              Chaque détail de votre journée, réuni au même endroit.
+              {passwordResetStep > 0
+                ? 'Suivez les trois étapes pour définir un nouveau mot de passe.'
+                : 'Chaque détail de votre journée, réuni au même endroit.'}
             </Text>
 
             {missingSettings.length > 0 ? (
@@ -358,10 +554,140 @@ export default function AuthScreen({
                 </Text>
               </View>
             ) : null}
-            {notice ? <Text style={styles.successMessage}>{notice}</Text> : null}
-            {error ? <Text accessibilityRole="alert" style={styles.errorMessage}>{error}</Text> : null}
+            {passwordResetStep === 0 && notice ? <Text style={styles.successMessage}>{notice}</Text> : null}
+            {(passwordResetStep === 0 || passwordResetStep === 2) && passwordResetNotice ? <Text style={styles.successMessage}>{passwordResetNotice}</Text> : null}
+            {passwordResetStep === 0 && error ? <Text accessibilityRole="alert" style={styles.errorMessage}>{error}</Text> : null}
+            {passwordResetStep > 0 && passwordResetError ? <Text accessibilityRole="alert" style={styles.errorMessage}>{passwordResetError}</Text> : null}
 
-            {mode === 'signup' ? (
+            {passwordResetStep > 0 ? (
+              <>
+                <View style={styles.signupHeader}>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={passwordResetLoading}
+                    onPress={() => void returnToLogin()}
+                    style={styles.signupBack}
+                  >
+                    <Text style={styles.signupBackText}>‹ Retour à la connexion</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.signupProgress}>
+                  {Array.from({ length: 3 }, (_, step) => (
+                    <View key={step} style={[styles.progressSegment, step < passwordResetStep && styles.progressSegmentActive]} />
+                  ))}
+                </View>
+                <Text style={styles.stepLabel}>Étape {passwordResetStep} sur 3</Text>
+
+                {passwordResetStep === 1 ? (
+                  <>
+                    <Text style={styles.sectionTitle}>Adresse e-mail du compte</Text>
+                    <Text style={styles.helper}>Saisissez l’adresse associée à votre compte. Un code à 8 chiffres sera envoyé si un compte correspond.</Text>
+                    <Text style={styles.label}>Adresse e-mail *</Text>
+                    <TextInput
+                      accessibilityLabel="Adresse e-mail du compte"
+                      autoCapitalize="none"
+                      autoComplete="email"
+                      autoCorrect={false}
+                      editable={!passwordResetLoading}
+                      keyboardType="email-address"
+                      onChangeText={setPasswordResetEmail}
+                      placeholder="vous@exemple.com"
+                      placeholderTextColor={colors.outline}
+                      style={styles.input}
+                      value={passwordResetEmail}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={passwordResetLoading || missingSettings.length > 0 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(passwordResetEmail.trim())}
+                      onPress={() => void sendPasswordResetCode()}
+                      style={({ pressed }) => [
+                        styles.primaryButton,
+                        (pressed || passwordResetLoading) && styles.buttonPressed,
+                        (passwordResetLoading || missingSettings.length > 0 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(passwordResetEmail.trim())) && styles.buttonDisabled,
+                      ]}
+                    >
+                      {passwordResetLoading ? <ActivityIndicator color={colors.white} /> : null}
+                      <Text style={styles.primaryButtonText}>{passwordResetLoading ? 'Envoi…' : 'Envoyer le code'}</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+
+                {passwordResetStep === 2 ? (
+                  <>
+                    <Text style={styles.sectionTitle}>Vérifier le code</Text>
+                    <Text style={styles.helper}>Saisissez le code à 8 chiffres envoyé à l’adresse indiquée. La vérification démarre automatiquement dès que les 8 chiffres sont saisis.</Text>
+                    <Text style={styles.resetEmail}>{passwordResetEmail}</Text>
+                    <Text style={styles.label}>Code de vérification *</Text>
+                    <TextInput
+                      accessibilityLabel="Code de vérification à 8 chiffres"
+                      autoComplete="one-time-code"
+                      autoCorrect={false}
+                      editable={!passwordResetVerifying}
+                      keyboardType="number-pad"
+                      maxLength={8}
+                      onChangeText={handlePasswordResetOtpChange}
+                      placeholder="00000000"
+                      placeholderTextColor={colors.outline}
+                      style={styles.codeInput}
+                      value={passwordResetOtp}
+                    />
+                    {passwordResetVerifying ? (
+                      <View style={styles.resetVerification}>
+                        <ActivityIndicator color={colors.primary} />
+                        <Text style={styles.invitationHint}>Vérification du code…</Text>
+                      </View>
+                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={passwordResetLoading || passwordResetVerifying}
+                      onPress={() => void sendPasswordResetCode()}
+                      style={styles.createAccountButton}
+                    >
+                      <Text style={styles.createAccountText}>{passwordResetLoading ? 'Envoi…' : 'Renvoyer le code'}</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={passwordResetLoading || passwordResetVerifying}
+                      onPress={() => {
+                        setPasswordResetStep(1)
+                        setPasswordResetOtp('')
+                        setPasswordResetError('')
+                        setPasswordResetNotice('')
+                      }}
+                      style={styles.forgotPasswordLink}
+                    >
+                      <Text style={styles.forgotPasswordText}>Modifier l’adresse e-mail</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+
+                {passwordResetStep === 3 ? (
+                  <>
+                    <Text style={styles.sectionTitle}>Choisir un nouveau mot de passe</Text>
+                    <Text style={styles.label}>Nouveau mot de passe *</Text>
+                    {passwordResetInput(newPassword, setNewPassword, newPasswordVisible, () => setNewPasswordVisible((visible) => !visible), 'Nouveau mot de passe')}
+                    <Text style={styles.label}>Confirmer le mot de passe *</Text>
+                    {passwordResetInput(confirmedNewPassword, setConfirmedNewPassword, confirmedPasswordVisible, () => setConfirmedPasswordVisible((visible) => !visible), 'Confirmer le nouveau mot de passe')}
+                    <Text style={styles.helper}>Le mot de passe doit contenir au moins 8 caractères.</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={passwordResetLoading || newPassword.length < 8 || newPassword !== confirmedNewPassword}
+                      onPress={() => void updatePassword()}
+                      style={({ pressed }) => [
+                        styles.primaryButton,
+                        (pressed || passwordResetLoading) && styles.buttonPressed,
+                        (passwordResetLoading || newPassword.length < 8 || newPassword !== confirmedNewPassword) && styles.buttonDisabled,
+                      ]}
+                    >
+                      {passwordResetLoading ? <ActivityIndicator color={colors.white} /> : null}
+                      <Text style={styles.primaryButtonText}>{passwordResetLoading ? 'Mise à jour…' : 'Mettre à jour le mot de passe'}</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+              </>
+            ) : null}
+
+            {passwordResetStep === 0 && mode === 'signup' ? (
               <>
                 <View style={styles.signupHeader}>
                   <Pressable
@@ -580,16 +906,24 @@ export default function AuthScreen({
               </>
             ) : null}
 
-            {mode === 'login' ? (
+            {passwordResetStep === 0 && mode === 'login' ? (
               <>
                 <Text style={styles.label}>Adresse e-mail</Text>
                 <TextInput autoCapitalize="none" autoComplete="email" keyboardType="email-address" onChangeText={setEmail} placeholder="vous@exemple.com" placeholderTextColor={colors.outline} style={styles.input} value={email} />
                 <Text style={styles.label}>Mot de passe</Text>
                 {passwordInput('password', 'Votre mot de passe')}
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={missingSettings.length > 0}
+                  onPress={startPasswordReset}
+                  style={styles.forgotPasswordLink}
+                >
+                  <Text style={styles.forgotPasswordText}>Mot de passe oublié ?</Text>
+                </Pressable>
               </>
             ) : null}
 
-            {mode === 'signup' && signupStep === signupLastStep ? (
+            {passwordResetStep === 0 && mode === 'signup' && signupStep === signupLastStep ? (
               <View style={styles.consentCard}>
                 <Text style={styles.consentHeading}>Avant de créer votre compte</Text>
                 <Text style={styles.consentHelper}>Les deux accords sont obligatoires pour continuer.</Text>
@@ -632,7 +966,7 @@ export default function AuthScreen({
               </View>
             ) : null}
 
-            <Pressable
+            {passwordResetStep === 0 ? <Pressable
               accessibilityRole="button"
               disabled={submitDisabled}
               onPress={() => {
@@ -660,9 +994,9 @@ export default function AuthScreen({
                     ? 'Continuer'
                     : accountType === 'provider' ? 'Créer mon compte prestataire' : 'Créer mon compte'}
               </Text>
-            </Pressable>
+            </Pressable> : null}
 
-            {mode === 'login' ? (
+            {passwordResetStep === 0 && mode === 'login' ? (
               <>
                 <View style={styles.separator}>
                   <View style={styles.separatorLine} />
@@ -907,6 +1241,10 @@ const styles = createThemedStyles(() => StyleSheet.create({
   primaryButtonText: { color: colors.white, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13 },
   createAccountButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.surface, marginTop: 2 },
   createAccountText: { color: colors.primary, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12 },
+  forgotPasswordLink: { alignSelf: 'flex-end', minHeight: 34, justifyContent: 'center', paddingHorizontal: 4 },
+  forgotPasswordText: { color: colors.primary, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, textDecorationLine: 'underline' },
+  resetVerification: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 6 },
+  resetEmail: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, textAlign: 'center' },
   legalLinks: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4, marginTop: 4 },
   consentCard: { borderWidth: 1, borderColor: colors.outlineSoft, borderRadius: 14, padding: 13, backgroundColor: colors.surfaceHigh, gap: 5 },
   consentHeading: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12 },

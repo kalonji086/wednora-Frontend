@@ -54,6 +54,58 @@ const englishTranslations: Record<string, string> = {
   'Se déconnecter': 'Log out',
   'Déconnexion': 'Log out',
   'Se connecter': 'Sign in',
+  'Mot de passe oublié ?': 'Forgot password?',
+  'Réinitialiser le mot de passe': 'Reset password',
+  'Suivez les trois étapes pour définir un nouveau mot de passe.':
+    'Follow the three steps to set a new password.',
+  'Adresse e-mail du compte': 'Account email address',
+  'Saisissez une adresse e-mail valide.': 'Enter a valid email address.',
+  'Le service de compte est momentanément indisponible.':
+    'The account service is temporarily unavailable.',
+  'Saisissez l’adresse associée à votre compte. Un code à 8 chiffres sera envoyé si un compte correspond.':
+    'Enter the email address associated with your account. An 8-digit code will be sent if an account matches.',
+  'Envoyer le code': 'Send code',
+  'Envoyer…': 'Sending…',
+  'Si cette adresse correspond à un compte, un code de récupération a été envoyé.':
+    'If an account matches this address, a recovery code has been sent.',
+  'La récupération du mot de passe est momentanément indisponible. Réessayez plus tard.':
+    'Password recovery is temporarily unavailable. Please try again later.',
+  'Le code n’a pas pu être envoyé pour le moment. Réessayez plus tard.':
+    'The code could not be sent right now. Please try again later.',
+  'Vérifier le code': 'Verify code',
+  'Saisissez le code à 8 chiffres envoyé à l’adresse indiquée. La vérification démarre automatiquement dès que les 8 chiffres sont saisis.':
+    'Enter the 8-digit code sent to the address above. Verification starts automatically as soon as all 8 digits are entered.',
+  'Code de vérification *': 'Verification code *',
+  'Code de vérification à 8 chiffres': '8-digit verification code',
+  'Vérification du code…': 'Verifying code…',
+  'Renvoyer le code': 'Resend code',
+  'Modifier l’adresse e-mail': 'Change email address',
+  'Choisir un nouveau mot de passe': 'Choose a new password',
+  'Nouveau mot de passe *': 'New password *',
+  'Confirmer le mot de passe *': 'Confirm password *',
+  'Confirmer le nouveau mot de passe': 'Confirm the new password',
+  'Mettre à jour le mot de passe': 'Update password',
+  'Mise à jour…': 'Updating…',
+  'Code invalide ou expiré. Vérifiez le code ou demandez-en un nouveau.':
+    'The code is invalid or expired. Check it or request a new one.',
+  'Impossible de vérifier le code. Vérifiez votre connexion et réessayez.':
+    'The code could not be verified. Check your connection and try again.',
+  'Le mot de passe doit contenir au moins 8 caractères.':
+    'The password must be at least 8 characters long.',
+  'Les deux mots de passe ne correspondent pas.':
+    'The passwords do not match.',
+  'Impossible de mettre à jour le mot de passe. Vérifiez le code et réessayez.':
+    'Could not update the password. Check the code and try again.',
+  'Impossible de mettre à jour le mot de passe. Réessayez.':
+    'Could not update the password. Please try again.',
+  'Mot de passe mis à jour. Connectez-vous avec votre nouveau mot de passe.':
+    'Password updated. Sign in with your new password.',
+  'La session de récupération n’a pas pu être fermée. Réessayez.':
+    'The recovery session could not be closed. Please try again.',
+  'Mot de passe mis à jour, mais la session n’a pas pu être fermée. Réessayez de vous connecter.':
+    'Password updated, but the session could not be closed. Please try signing in again.',
+  '‹ Retour à la connexion': '‹ Back to sign in',
+  'Étape': 'Step',
   'Créer un nouveau compte': 'Create a new account',
   'Bienvenue': 'Welcome',
   'Ouvrir la page web': 'Open web page',
@@ -250,7 +302,6 @@ const englishTranslations: Record<string, string> = {
   'Espace délégué': 'Delegate workspace',
   'Essayez une autre catégorie ou revenez un peu plus tard.':
     'Try another category or come back later.',
-  'Étape': 'Step',
   'Expérience': 'Experience',
   'Exporter bilan CSV': 'Export CSV summary',
   'Facultatif': 'Optional',
