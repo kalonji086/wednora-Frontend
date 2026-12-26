@@ -14,6 +14,7 @@ import NotificationBell from '../components/NotificationBell'
 import type { ScrollViewInstance } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
+import { DatePickerField } from '../components/DateTimeFields'
 import {
   AudioModule,
   RecordingPresets,
@@ -63,6 +64,9 @@ export function CoupleCollaborationScreen({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [wizardStep, setWizardStep] = useState<0 | 1 | 2 | 3>(0)
+  const [includeFirstTask, setIncludeFirstTask] = useState(true)
+  const [wizardModules, setWizardModules] = useState<DelegatedModule[]>(['tasks'])
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true)
@@ -99,8 +103,10 @@ export function CoupleCollaborationScreen({
         ? current
         : taskGuests[0]?.id ?? '')
       setError('')
+      return result
     } catch (requestError) {
       setError(errorMessage(requestError))
+      return null
     } finally {
       if (!silent) setLoading(false)
     }
@@ -183,6 +189,68 @@ export function CoupleCollaborationScreen({
     }
   }
 
+  const validateWizardStep = () => {
+      setError('')
+      if (wizardStep === 0) {
+        if (!inviteFullName.trim()) {
+          setError('Saisissez le nom du co-organisateur.')
+          return false
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inviteEmail.trim())) {
+          setError('Saisissez une adresse e-mail valide.')
+          return false
+        }
+      }
+      if (wizardStep === 2 && includeFirstTask && !taskTitle.trim()) {
+        setError('Ajoutez un titre à la première tâche ou désactivez cette option.')
+        return false
+      }
+      return true
+  }
+
+  const submitCoOrganizerWizard = async () => {
+      if (!validateWizardStep()) return
+      setSaving(true)
+      setError('')
+      setNotice('')
+      try {
+        const invitation = await apiRequest<{ message: string }>(
+          `/api/weddings/${weddingId}/member-invitations`,
+          { method: 'POST', token: accessToken, body: { email: inviteEmail.trim().toLowerCase(), fullName: inviteFullName.trim() } },
+        )
+        const refreshed = await load(true)
+        const invitedGuest = refreshed?.guests.find(
+          (guest) => guest.email?.trim().toLowerCase() === inviteEmail.trim().toLowerCase(),
+        )
+        if (invitedGuest) {
+          await apiRequest(
+            `/api/weddings/${weddingId}/guests/${invitedGuest.id}/delegation`,
+            { method: 'PUT', token: accessToken, body: { modules: wizardModules, canEditSelectedModules: true } },
+          )
+        }
+        if (includeFirstTask && taskTitle.trim()) {
+          if (!invitedGuest) throw new Error('L’invité co-organisateur n’est pas encore disponible. Réessayez dans quelques instants.')
+          await apiRequest<{ task: WeddingTask }>(`/api/weddings/${weddingId}/tasks`, {
+            method: 'POST',
+            token: accessToken,
+            body: {
+              title: taskTitle.trim(),
+              description: taskDescription.trim(),
+              dueAt: taskDueDate.trim() || null,
+              assignedGuestId: invitedGuest.id,
+            },
+          })
+        }
+        setNotice(invitation.message)
+        setWizardStep(3)
+        await load(true)
+      } catch (requestError) {
+        setError(errorMessage(requestError))
+      } finally {
+        setSaving(false)
+      }
+  }
+
   const createTask = async () => {
     if (!taskTitle.trim()) {
       setError('Ajoutez un titre à la tâche.')
@@ -252,37 +320,131 @@ export function CoupleCollaborationScreen({
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Inviter un co-organisateur délégué</Text>
-        <Text style={styles.helper}>
-          La personne accède directement à son espace sans créer de compte. Les Tâches sont activées par défaut; vous pouvez lui attribuer d’autres modules ci-dessous. Le code doit être activé dans les 7 jours, puis conservé pour les prochaines connexions.
-        </Text>
-        <TextInput
-          autoCapitalize="words"
-          onChangeText={setInviteFullName}
-          placeholder="Nom complet"
-          placeholderTextColor={colors.outline}
-          style={styles.input}
-          value={inviteFullName}
-        />
-        <TextInput
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="email-address"
-          onChangeText={setInviteEmail}
-          placeholder="adresse@exemple.com"
-          placeholderTextColor={colors.outline}
-          style={styles.input}
-          value={inviteEmail}
-        />
-        <PrimaryButton disabled={saving} label="Envoyer le code d’accès" onPress={() => void inviteSpouse()} />
-        {data?.members.map((member) => (
-          <Text key={member.email} style={styles.helper}>Co-organisatrice : {member.email}</Text>
-        ))}
-        {data?.pendingInvitations.map((invite) => (
-          <Text key={invite.email} style={styles.helper}>
-            Invitation en attente pour {invite.email} · expire le {new Date(invite.expiresAt).toLocaleDateString(getRuntimeLocale())}
-          </Text>
-        ))}
+        <Text style={styles.cardTitle}>Ajouter un co-organisateur</Text>
+        <CoOrganizerStepIndicator currentStep={wizardStep} />
+        {wizardStep === 0 ? (
+          <>
+            <Text style={styles.helper}>Étape 1 · Renseignez l’identité de la personne.</Text>
+            <TextInput
+              autoCapitalize="words"
+              onChangeText={setInviteFullName}
+              placeholder="Nom complet"
+              placeholderTextColor={colors.outline}
+              style={styles.input}
+              value={inviteFullName}
+            />
+            <TextInput
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              onChangeText={setInviteEmail}
+              placeholder="adresse@exemple.com"
+              placeholderTextColor={colors.outline}
+              style={styles.input}
+              value={inviteEmail}
+            />
+          </>
+        ) : null}
+        {wizardStep === 1 ? (
+          <>
+            <Text style={styles.helper}>Étape 2 · Choisissez les modules accessibles.</Text>
+            {data?.modules.map((module) => (
+              <Pressable
+                key={module}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: wizardModules.includes(module) }}
+                onPress={() => setWizardModules((current) => (
+                  current.includes(module)
+                    ? current.filter((value) => value !== module)
+                    : [...current, module]
+                ))}
+                style={[styles.moduleOption, wizardModules.includes(module) && styles.moduleOptionSelected]}
+              >
+                <Text style={styles.moduleText}>{moduleLabels[module]}</Text>
+              </Pressable>
+            ))}
+            <Text style={styles.helper}>Le module Tâches est activé par défaut.</Text>
+          </>
+        ) : null}
+        {wizardStep === 2 ? (
+          <>
+            <Text style={styles.helper}>Étape 3 · Première tâche (facultative).</Text>
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: includeFirstTask }}
+              onPress={() => setIncludeFirstTask((current) => !current)}
+              style={styles.moduleOption}
+            >
+              <Text style={styles.moduleText}>{includeFirstTask ? 'Créer une première tâche' : 'Ne pas créer de tâche'}</Text>
+            </Pressable>
+            {includeFirstTask ? (
+              <>
+                <TextInput
+                  onChangeText={setTaskTitle}
+                  placeholder="Titre de la tâche"
+                  placeholderTextColor={colors.outline}
+                  style={styles.input}
+                  value={taskTitle}
+                />
+                <TextInput
+                  multiline
+                  onChangeText={setTaskDescription}
+                  placeholder="Détails utiles"
+                  placeholderTextColor={colors.outline}
+                  style={[styles.input, styles.multiline]}
+                  textAlignVertical="top"
+                  value={taskDescription}
+                />
+                <DatePickerField value={taskDueDate} onChange={setTaskDueDate} placeholder="Date limite" />
+              </>
+            ) : null}
+          </>
+        ) : null}
+        {wizardStep === 3 ? (
+          <>
+            <Text style={styles.cardTitle}>Étape 4 · Confirmation</Text>
+            <Text style={styles.helper}>Invitation préparée pour {inviteFullName} · {inviteEmail}</Text>
+            <Text style={styles.helper}>Les accès seront synchronisés après la création.</Text>
+          </>
+        ) : null}
+        {wizardStep < 3 ? (
+          <View style={styles.wizardActions}>
+            {wizardStep > 0 ? (
+              <Pressable accessibilityRole="button" onPress={() => setWizardStep((step) => (step - 1) as 0 | 1 | 2)} style={styles.wizardSecondary}>
+                <Text style={styles.moduleText}>Retour</Text>
+              </Pressable>
+            ) : null}
+            {wizardStep < 2 ? (
+              <PrimaryButton
+                disabled={saving}
+                label="Continuer"
+                onPress={() => {
+                  if (validateWizardStep()) setWizardStep((step) => (step + 1) as 1 | 2)
+                }}
+              />
+            ) : (
+              <PrimaryButton
+                disabled={saving}
+                label={saving ? 'Création…' : 'Créer le co-organisateur'}
+                onPress={() => void submitCoOrganizerWizard()}
+              />
+            )}
+          </View>
+        ) : (
+          <PrimaryButton
+            disabled={saving}
+            label="Ajouter un autre co-organisateur"
+            onPress={() => {
+              setInviteFullName('')
+              setInviteEmail('')
+              setTaskTitle('')
+              setTaskDescription('')
+              setTaskDueDate('')
+              setIncludeFirstTask(true)
+              setWizardStep(0)
+            }}
+          />
+        )}
       </View>
 
       <View style={styles.card}>
@@ -1070,6 +1232,24 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Une erreur inattendue est survenue.'
 }
 
+function CoOrganizerStepIndicator({ currentStep }: { currentStep: number }) {
+  const labels = ['Identité', 'Modules', 'Tâche', 'Confirmation']
+  return (
+    <View style={styles.stepIndicator}>
+      {labels.map((label, index) => (
+        <View key={label} style={styles.stepItem}>
+          <View style={[styles.stepCircle, index <= currentStep && styles.stepCircleActive]}>
+            <Text style={[styles.stepCircleText, index <= currentStep && styles.stepCircleTextActive]}>
+              {index < currentStep ? '✓' : index + 1}
+            </Text>
+          </View>
+          <Text numberOfLines={1} style={[styles.stepLabel, index === currentStep && styles.stepLabelActive]}>{label}</Text>
+        </View>
+      ))}
+    </View>
+  )
+}
+
 const styles = createThemedStyles(() => StyleSheet.create({
   workspaceScreen: { flex: 1, backgroundColor: colors.background },
   workspaceTopbar: { minHeight: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10, backgroundColor: colors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.outlineSoft },
@@ -1112,6 +1292,16 @@ const styles = createThemedStyles(() => StyleSheet.create({
   moduleOption: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 10, borderRadius: 12, backgroundColor: colors.surfaceHigh },
   moduleOptionSelected: { backgroundColor: colors.roseLight },
   moduleText: { flex: 1, color: colors.ink, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 11 },
+  stepIndicator: { flexDirection: 'row', justifyContent: 'space-between', gap: 5, paddingVertical: 8 },
+  stepItem: { flex: 1, alignItems: 'center', gap: 5 },
+  stepCircle: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.outlineSoft, backgroundColor: colors.surface },
+  stepCircleActive: { borderColor: colors.primary, backgroundColor: colors.primary },
+  stepCircleText: { color: colors.muted, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10 },
+  stepCircleTextActive: { color: colors.white },
+  stepLabel: { color: colors.muted, fontFamily: 'PlusJakartaSans_500Medium', fontSize: 9, textAlign: 'center' },
+  stepLabelActive: { color: colors.primary, fontFamily: 'PlusJakartaSans_600SemiBold' },
+  wizardActions: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
+  wizardSecondary: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: colors.surfaceHigh, paddingHorizontal: 14 },
   moduleToggleTrack: { width: 42, height: 24, borderRadius: 12, backgroundColor: colors.surfaceHighest, padding: 3, justifyContent: 'center' },
   moduleToggleTrackActive: { backgroundColor: colors.sage },
   moduleToggleThumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: colors.white },

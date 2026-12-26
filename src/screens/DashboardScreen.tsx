@@ -46,7 +46,7 @@ export default function DashboardScreen({
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [reduceMotion, setReduceMotion] = useState(false)
-  const { preferences } = useAppPreferences()
+  const { preferences, t } = useAppPreferences()
   const refreshInFlight = useRef(false)
   const loadRequestId = useRef(0)
   const { width } = useWindowDimensions()
@@ -267,13 +267,13 @@ export default function DashboardScreen({
               <MetricCard
                 label="Invités"
                 value={String(guests.length)}
-                detail={`${attending} confirmé(s) · ${pending} en attente`}
+                detail={`${attending} ${t('confirmé(s)')} · ${pending} ${t('en attente')}`}
                 icon="people-outline"
               />
               <MetricCard
                 label="Budget disponible"
                 value={formatMoney(budget?.summary.availableAmount ?? 0, budget?.currencyCode ?? 'EUR')}
-                detail={`${formatMoney(budget?.summary.paidAmount ?? 0, budget?.currencyCode ?? 'EUR')} déjà réglés`}
+                detail={`${formatMoney(budget?.summary.paidAmount ?? 0, budget?.currencyCode ?? 'EUR')} ${t('déjà réglés')}`}
                 icon="wallet-outline"
               />
             </View>
@@ -295,7 +295,7 @@ export default function DashboardScreen({
             <BudgetModuleChart budget={budget} />
             <DonutModuleChart
               title="Faire-part"
-              detail={`Suivi des envois · ${guests.length} invité(s)`}
+              detail={`${t('Suivi des envois')} · ${guests.length} ${t('invité(s)')}`}
               icon="mail-open-outline"
               accentColor="#CE7419"
               accentBackground="#FFF1E1"
@@ -311,7 +311,7 @@ export default function DashboardScreen({
 
             <DonutModuleChart
               title="Réponses RSVP en temps réel"
-              detail="Suivi actualisé automatiquement"
+              detail={t('Suivi actualisé automatiquement')}
               icon="people-outline"
               accentColor="#3267D5"
               accentBackground="#EAF0FF"
