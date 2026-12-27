@@ -2493,7 +2493,7 @@ function AppContent() {
           />
         </SafeAreaView>
       ) : route === 'chat' && activeWeddingId && activeAccessToken ? (
-        <SafeAreaView style={styles.safeArea}>
+        <View style={styles.fullScreenChat}>
           <ThemeStatusBar />
           <AdminHeader
             title="Messagerie"
@@ -2504,7 +2504,7 @@ function AppContent() {
             accessToken={activeAccessToken}
             senderType={guestOnly ? 'guest' : 'couple'}
           />
-        </SafeAreaView>
+        </View>
       ) : route === 'services' && activeWedding && organizerSession ? (
         <SafeAreaView style={styles.safeArea}>
           <ThemeStatusBar />
@@ -2730,6 +2730,11 @@ const styles = createThemedStyles(() => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
+    paddingTop: Platform.OS === 'android' ? NativeStatusBar.currentHeight ?? 0 : 0,
+  },
+  fullScreenChat: {
+    flex: 1,
+    backgroundColor: '#ECE5DD',
     paddingTop: Platform.OS === 'android' ? NativeStatusBar.currentHeight ?? 0 : 0,
   },
   body: {

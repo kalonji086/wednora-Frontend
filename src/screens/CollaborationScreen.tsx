@@ -827,6 +827,7 @@ export function ChatPanel({
   const [groupName, setGroupName] = useState('')
   const [channelMode, setChannelMode] = useState<'classic' | 'groups' | 'communities'>('classic')
   const [selectedCommunityId, setSelectedCommunityId] = useState('')
+  const [groupCreateOpen, setGroupCreateOpen] = useState(false)
   const inFlight = useRef(false)
   const insets = useSafeAreaInsets()
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
@@ -1135,6 +1136,12 @@ export function ChatPanel({
           <Text style={styles.whatsappContactName}>Mariage</Text>
           <Text style={styles.whatsappPresence}>en ligne</Text>
         </View>
+        {senderType === 'couple' ? (
+          <Pressable accessibilityRole="button" onPress={() => setGroupCreateOpen((open) => !open)} style={styles.headerCreateButton}>
+            <Ionicons name="add" size={21} color={colors.white} />
+            <Text style={styles.headerCreateText}>{channelMode === 'communities' ? 'Communauté' : 'Groupe'}</Text>
+          </Pressable>
+        ) : null}
       </View>
       <View style={styles.channelSelector}>
         {([
@@ -1186,34 +1193,31 @@ export function ChatPanel({
           ))}
         </ScrollView>
       ) : null}
-      {senderType === 'couple' ? (
+      {senderType === 'couple' && groupCreateOpen ? (
         <View style={styles.groupAdminPanel}>
-          <View style={styles.groupCreateRow}>
-            <TextInput value={communityName} onChangeText={setCommunityName} placeholder="Nouvelle communauté" style={[styles.input, styles.groupCreateInput]} />
-            <Pressable accessibilityRole="button" onPress={() => void createCommunity()} style={styles.groupCreateButton}>
-              <Text style={styles.groupCreateButtonText}>Créer</Text>
-            </Pressable>
-          </View>
-          <View style={styles.groupCreateRow}>
-            <TextInput value={groupName} onChangeText={setGroupName} placeholder="Nouveau groupe" style={[styles.input, styles.groupCreateInput]} />
-            <Pressable accessibilityRole="button" onPress={() => void createGroup()} style={styles.groupCreateButton}>
-              <Text style={styles.groupCreateButtonText}>Créer</Text>
-            </Pressable>
-          </View>
+          {channelMode === 'communities' ? (
+            <View style={styles.groupCreateRow}>
+              <TextInput value={communityName} onChangeText={setCommunityName} placeholder="Nom de la communauté" style={[styles.input, styles.groupCreateInput]} />
+              <Pressable accessibilityRole="button" onPress={() => void createCommunity()} style={styles.groupCreateButton}>
+                <Text style={styles.groupCreateButtonText}>Créer</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.groupCreateRow}>
+              <TextInput value={groupName} onChangeText={setGroupName} placeholder="Nom du groupe" style={[styles.input, styles.groupCreateInput]} />
+              <Pressable accessibilityRole="button" onPress={() => void createGroup()} style={styles.groupCreateButton}>
+                <Text style={styles.groupCreateButtonText}>Créer</Text>
+              </Pressable>
+            </View>
+          )}
           {selectedGroupId && guests.length ? (
             <ScrollView horizontal contentContainerStyle={styles.memberPicker}>
               {guests.map((guest) => (
                 <View key={guest.id} style={styles.memberRoleActions}>
                   <Text style={styles.memberChipText}>{guest.fullName}</Text>
-                  <Pressable accessibilityRole="button" onPress={() => void addGuestToGroup(guest.id, 'member')} style={styles.memberChip}>
-                    <Text style={styles.memberChipText}>Répondre</Text>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" onPress={() => void addGuestToGroup(guest.id, 'read_only')} style={styles.memberChip}>
-                    <Text style={styles.memberChipText}>Lecture seule</Text>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" onPress={() => void addGuestToGroup(guest.id, 'moderator')} style={styles.memberChip}>
-                    <Text style={styles.memberChipText}>Modérateur</Text>
-                  </Pressable>
+                  <AccessToggle label="Répondre" active={chatMembers.some((member) => member.group_id === selectedGroupId && member.guest_id === guest.id && member.role !== 'read_only')} onPress={() => void addGuestToGroup(guest.id, chatMembers.some((member) => member.group_id === selectedGroupId && member.guest_id === guest.id && member.role !== 'read_only') ? 'read_only' : 'member')} />
+                  <AccessToggle label="Lecture seule" active={chatMembers.some((member) => member.group_id === selectedGroupId && member.guest_id === guest.id && (member.role === 'read_only' || member.can_reply === false))} onPress={() => void addGuestToGroup(guest.id, 'read_only')} />
+                  <AccessToggle label="Modérateur" active={chatMembers.some((member) => member.group_id === selectedGroupId && member.guest_id === guest.id && member.role === 'moderator')} onPress={() => void addGuestToGroup(guest.id, chatMembers.some((member) => member.group_id === selectedGroupId && member.guest_id === guest.id && member.role === 'moderator') ? 'member' : 'moderator')} />
                 </View>
               ))}
             </ScrollView>
@@ -1381,6 +1385,25 @@ function VoiceMessagePlayer({ message, isOwn }: { message: WeddingChatMessage; i
         </Text>
       </View>
     </View>
+  )
+}
+
+function AccessToggle({
+  label,
+  active,
+  onPress,
+}: {
+  label: string
+  active: boolean
+  onPress: () => void
+}) {
+  return (
+    <Pressable accessibilityRole="switch" accessibilityState={{ checked: active }} onPress={onPress} style={styles.accessToggle}>
+      <Text style={styles.accessToggleLabel}>{label}</Text>
+      <View style={[styles.accessToggleTrack, active && styles.accessToggleTrackActive]}>
+        <View style={[styles.accessToggleThumb, active && styles.accessToggleThumbActive]} />
+      </View>
+    </Pressable>
   )
 }
 
@@ -1570,6 +1593,8 @@ const styles = createThemedStyles(() => StyleSheet.create({
   chatCard: { gap: 13, borderColor: '#E8D9D2', shadowColor: '#5A3328', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
   whatsappScreen: { flex: 1, backgroundColor: '#ECE5DD' },
   whatsappConversationHeader: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, backgroundColor: '#075E54' },
+  headerCreateButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 19, backgroundColor: '#128C7E', paddingHorizontal: 10 },
+  headerCreateText: { color: colors.white, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9 },
   whatsappAvatar: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: '#128C7E' },
   whatsappContactName: { color: colors.white, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 14 },
   whatsappPresence: { color: '#DCE8E6', fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10 },
@@ -1592,6 +1617,12 @@ const styles = createThemedStyles(() => StyleSheet.create({
   memberRoleActions: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 3 },
   memberChip: { minHeight: 32, borderRadius: 16, backgroundColor: colors.white, borderWidth: 1, borderColor: '#D7D0C8', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   memberChipText: { color: '#128C7E', fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9 },
+  accessToggle: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 17, backgroundColor: colors.white, borderWidth: 1, borderColor: '#D7D0C8', paddingHorizontal: 8 },
+  accessToggleLabel: { color: colors.ink, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 8 },
+  accessToggleTrack: { width: 34, height: 20, borderRadius: 10, backgroundColor: '#C8C8C8', padding: 2, justifyContent: 'center' },
+  accessToggleTrackActive: { backgroundColor: '#128C7E' },
+  accessToggleThumb: { width: 16, height: 16, borderRadius: 8, backgroundColor: colors.white },
+  accessToggleThumbActive: { alignSelf: 'flex-end' },
   groupManagementActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   memberManagementRow: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   deleteGroupButton: { minHeight: 32, borderRadius: 16, backgroundColor: '#FCE8E5', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
