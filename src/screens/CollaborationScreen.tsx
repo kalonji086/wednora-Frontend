@@ -962,10 +962,19 @@ export function ChatPanel({
 
   const addGuestToGroup = async (guestId: string, role = 'member') => {
     if (!selectedGroupId) return
-    await apiRequest(`/api/weddings/${weddingId}/chat/groups/${selectedGroupId}/members`, {
-      method: 'POST', token: accessToken, body: { guestId, role, canReply: role !== 'read_only' },
+    const groupId = selectedGroupId
+    setChatMembers((current) => {
+      const others = current.filter((member) => !(member.group_id === groupId && member.guest_id === guestId))
+      return [...others, { group_id: groupId, guest_id: guestId, role, can_reply: role !== 'read_only' }]
     })
-    await loadChatGroups()
+    try {
+      await apiRequest(`/api/weddings/${weddingId}/chat/groups/${groupId}/members`, {
+        method: 'POST', token: accessToken, body: { guestId, role, canReply: role !== 'read_only' },
+      })
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+      await loadChatGroups()
+    }
   }
 
   const deleteSelectedGroup = async () => {
