@@ -887,17 +887,47 @@ export function ChatPanel({
       setChatGroups(groupsResult.groups)
       setChatMembers(groupsResult.members)
       setGuests(guestsResult.guests.map((guest) => ({ id: guest.id, fullName: guest.full_name, email: guest.email })))
-      setSelectedGroupId((current) => channelMode === 'classic' ? '' : (current || groupsResult.groups[0]?.id || ''))
     } catch (requestError) {
       setError(errorMessage(requestError))
     }
-  }, [accessToken, channelMode, senderType, weddingId])
+  }, [accessToken, senderType, weddingId])
 
   useEffect(() => {
     void loadChatGroups()
     const interval = setInterval(() => void loadChatGroups(), 5_000)
     return () => clearInterval(interval)
   }, [loadChatGroups])
+
+  useEffect(() => {
+    if (channelMode === 'classic') {
+      setSelectedCommunityId('')
+      setSelectedGroupId('')
+      return
+    }
+    if (channelMode === 'groups') {
+      setSelectedCommunityId('')
+      setSelectedGroupId((current) => chatGroups.some((group) => group.id === current)
+        ? current
+        : chatGroups[0]?.id ?? '')
+      return
+    }
+    if (!communities.length) {
+      setSelectedCommunityId('')
+      setSelectedGroupId('')
+      return
+    }
+    setSelectedCommunityId((current) => communities.some((community) => community.id === current)
+      ? current
+      : communities[0].id)
+  }, [channelMode, chatGroups, communities])
+
+  useEffect(() => {
+    if (channelMode !== 'communities') return
+    const communityGroups = chatGroups.filter((group) => group.community_id === selectedCommunityId)
+    setSelectedGroupId((current) => communityGroups.some((group) => group.id === current)
+      ? current
+      : communityGroups[0]?.id ?? '')
+  }, [channelMode, selectedCommunityId, chatGroups])
 
   const createCommunity = async () => {
     if (!communityName.trim()) return
