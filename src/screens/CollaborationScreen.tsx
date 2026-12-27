@@ -828,6 +828,7 @@ export function ChatPanel({
   const [channelMode, setChannelMode] = useState<'classic' | 'groups' | 'communities'>('classic')
   const [selectedCommunityId, setSelectedCommunityId] = useState('')
   const [groupCreateOpen, setGroupCreateOpen] = useState(false)
+  const [createTarget, setCreateTarget] = useState<'community' | 'group'>('group')
   const inFlight = useRef(false)
   const insets = useSafeAreaInsets()
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
@@ -931,19 +932,30 @@ export function ChatPanel({
 
   const createCommunity = async () => {
     if (!communityName.trim()) return
-    await apiRequest(`/api/weddings/${weddingId}/chat/communities`, {
+    const result = await apiRequest<{ community: { id:string; name:string } }>(`/api/weddings/${weddingId}/chat/communities`, {
       method: 'POST', token: accessToken, body: { name: communityName.trim() },
     })
+    setCommunities((current) => [...current, result.community])
+    setChannelMode('communities')
+    setSelectedCommunityId(result.community.id)
+    setSelectedGroupId('')
+    setGroupCreateOpen(false)
     setCommunityName('')
     await loadChatGroups()
   }
 
   const createGroup = async () => {
     if (!groupName.trim()) return
-    const communityId = communities[0]?.id
-    await apiRequest(`/api/weddings/${weddingId}/chat/groups`, {
+    const communityId = channelMode === 'communities'
+      ? (selectedCommunityId || communities[0]?.id)
+      : undefined
+    const result = await apiRequest<{ group: { id:string; community_id:string|null; parent_group_id:string|null; name:string } }>(`/api/weddings/${weddingId}/chat/groups`, {
       method: 'POST', token: accessToken, body: { name: groupName.trim(), communityId },
     })
+    setChatGroups((current) => [...current, result.group])
+    setChannelMode(channelMode === 'communities' ? 'communities' : 'groups')
+    setSelectedGroupId(result.group.id)
+    setGroupCreateOpen(true)
     setGroupName('')
     await loadChatGroups()
   }
@@ -1167,10 +1179,16 @@ export function ChatPanel({
           <Text style={styles.whatsappPresence}>en ligne</Text>
         </View>
         {senderType === 'couple' ? (
-          <Pressable accessibilityRole="button" onPress={() => setGroupCreateOpen((open) => !open)} style={styles.headerCreateButton}>
-            <Ionicons name="add" size={21} color={colors.white} />
-            <Text style={styles.headerCreateText}>{channelMode === 'communities' ? 'Communauté' : 'Groupe'}</Text>
-          </Pressable>
+          <View style={styles.headerCreateActions}>
+            <Pressable accessibilityRole="button" onPress={() => { setCreateTarget('community'); setGroupCreateOpen((open) => !(open && createTarget === 'community')) }} style={styles.headerCreateButton}>
+              <Ionicons name="add" size={18} color={colors.white} />
+              <Text style={styles.headerCreateText}>Communauté</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => { setCreateTarget('group'); setGroupCreateOpen((open) => !(open && createTarget === 'group')) }} style={styles.headerCreateButton}>
+              <Ionicons name="add" size={18} color={colors.white} />
+              <Text style={styles.headerCreateText}>Groupe</Text>
+            </Pressable>
+          </View>
         ) : null}
       </View>
       <View style={styles.channelSelector}>
@@ -1225,7 +1243,7 @@ export function ChatPanel({
       ) : null}
       {senderType === 'couple' && groupCreateOpen ? (
         <View style={styles.groupAdminPanel}>
-          {channelMode === 'communities' ? (
+          {createTarget === 'community' ? (
             <View style={styles.groupCreateRow}>
               <TextInput value={communityName} onChangeText={setCommunityName} placeholder="Nom de la communauté" style={[styles.input, styles.groupCreateInput]} />
               <Pressable accessibilityRole="button" onPress={() => void createCommunity()} style={styles.groupCreateButton}>
@@ -1623,6 +1641,7 @@ const styles = createThemedStyles(() => StyleSheet.create({
   chatCard: { gap: 13, borderColor: '#E8D9D2', shadowColor: '#5A3328', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
   whatsappScreen: { flex: 1, backgroundColor: '#ECE5DD' },
   whatsappConversationHeader: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, backgroundColor: '#075E54' },
+  headerCreateActions: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   headerCreateButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 19, backgroundColor: '#128C7E', paddingHorizontal: 10 },
   headerCreateText: { color: colors.white, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9 },
   whatsappAvatar: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: '#128C7E' },
