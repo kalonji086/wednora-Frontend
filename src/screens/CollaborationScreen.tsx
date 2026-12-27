@@ -894,6 +894,8 @@ export function ChatPanel({
 
   useEffect(() => {
     void loadChatGroups()
+    const interval = setInterval(() => void loadChatGroups(), 5_000)
+    return () => clearInterval(interval)
   }, [loadChatGroups])
 
   const createCommunity = async () => {
